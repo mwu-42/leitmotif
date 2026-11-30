@@ -462,23 +462,37 @@ struct AddChats: View {
     /// Into one of its sub-clusters (nil: the cluster's own list).
     var sub: String? = nil
     @Local private var query = ""
+    /// What was already there when the pane opened: not offered again (what's added while it's open stays,
+    /// ticked, so it can be taken back).
+    @Local private var already: Set<String>?
     @Environment(\.dismiss) private var dismiss
 
     var cluster: Cluster? { library.store.clusters.first { $0.id == clusterID } }
 
-    var found: [Chat] {
+    /// Every chat to offer, most recent first: those in no other cluster, then those that are (with which).
+    var found: (fresh: [Chat], elsewhere: [(Chat, String)]) {
         let words = query.lowercased().split(separator: " ")
-        guard !words.isEmpty else { return library.chats }
-        return library.chats.filter { chat in
+        let skip = already ?? []
+        let offered = library.chats.filter { chat in
+            guard !skip.contains(chat.id) else { return false }
+            guard !words.isEmpty else { return true }
             let name = chat.name.lowercased(), digits = chat.handles.joined(separator: " ").filter(\.isNumber)
             return words.allSatisfy { name.contains($0) || (!$0.filter(\.isNumber).isEmpty && digits.contains($0.filter(\.isNumber))) }
         }
+        let others = library.store.clusters.filter { $0.id != clusterID }
+        var fresh: [Chat] = [], elsewhere: [(Chat, String)] = []
+        for chat in offered {
+            let places = others.filter { $0.allChats.contains(chat.id) }.map(\.name)
+            if places.isEmpty { fresh.append(chat) } else { elsewhere.append((chat, places.joined(separator: ", "))) }
+        }
+        return (fresh, elsewhere)
     }
 
     var body: some View {
+        let found = self.found
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Chats in \(cluster.map { c in sub.flatMap { id in c.subclusters.first { $0.id == id } }.map { c.name + " › " + $0.name } ?? c.name } ?? "the cluster")")
+                Text("Add to \(cluster.map { c in sub.flatMap { id in c.subclusters.first { $0.id == id } }.map { c.name + " › " + $0.name } ?? c.name } ?? "the cluster")")
                     .font(.headline)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
@@ -487,25 +501,40 @@ struct AddChats: View {
             if !library.readable {
                 Text("leitmotif can't read Messages yet, so there are no chats to choose from.").font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            List(found) { chat in
-                let on = cluster?.chats(in: sub).contains(chat.id) ?? false
-                HStack(spacing: 8) {
-                    Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accentColor : .secondary)
-                    Text(chat.name).lineLimit(1)
-                    Spacer()
-                    if let changed = chat.changed { Text(When.short(changed)).font(.system(size: 11)).foregroundStyle(.secondary) }
+            List {
+                ForEach(found.fresh) { chat in row(chat, elsewhere: nil) }
+                if !found.elsewhere.isEmpty {
+                    Section("Already in other clusters") {
+                        ForEach(found.elsewhere, id: \.0.id) { chat, places in row(chat, elsewhere: places) }
+                    }
                 }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if on { library.remove(chat: chat.id, from: clusterID) } else { library.add(chat: chat.id, to: clusterID, sub: sub) }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             }
             .listStyle(.inset)
+            if found.fresh.isEmpty, found.elsewhere.isEmpty, library.readable {
+                Text(query.isEmpty ? "Every chat is in it already." : "No chats match.").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .frame(width: 440, height: 540)
+        .onAppear { if already == nil { already = Set(sub.flatMap { cluster?.chats(in: $0) } ?? cluster?.allChats ?? []) } }
+    }
+
+    private func row(_ chat: Chat, elsewhere: String?) -> some View {
+        let on = cluster?.chats(in: sub).contains(chat.id) ?? false
+        return HStack(spacing: 8) {
+            Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accentColor : .secondary)
+            FaceCircle(library: library, chat: chat, size: 18)
+            Text(chat.name).lineLimit(chat.isGroup ? nil : 1)
+            Spacer()
+            if let elsewhere { Text(elsewhere).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
+            else if let changed = chat.changed { Text(When.short(changed)).font(.system(size: 11)).foregroundStyle(.secondary) }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if on { library.remove(chat: chat.id, from: clusterID) } else { library.add(chat: chat.id, to: clusterID, sub: sub) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
