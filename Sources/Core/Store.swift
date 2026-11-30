@@ -80,6 +80,8 @@ struct StoreFile: Codable, Equatable, Sendable {
     var clusters: [Cluster] = []
     var web = false
     var panel = true
+    /// Messages' list of conversations scrolled to the chat leitmotif opens.
+    var reveal = true
     var browsers: [Browser] = []
 
     init(salt: String) { self.salt = salt }
@@ -96,12 +98,13 @@ struct StoreFile: Codable, Equatable, Sendable {
         clusters = try c.decodeIfPresent([Cluster].self, forKey: .clusters) ?? other.decodeIfPresent([Cluster].self, forKey: .clusters) ?? []
         web = try c.decodeIfPresent(Bool.self, forKey: .web) ?? false
         panel = try c.decodeIfPresent(Bool.self, forKey: .panel) ?? true
+        reveal = try c.decodeIfPresent(Bool.self, forKey: .reveal) ?? true
         browsers = (try? c.decodeIfPresent([Browser].self, forKey: .browsers)) ?? []
     }
 
     /// leitmotif.json is leitmotif's own (no one else reads it), so it keeps its old spelling.
     enum CodingKeys: String, CodingKey {
-        case leitmotif, salt, web, panel, browsers
+        case leitmotif, salt, web, panel, reveal, browsers
         case clusters = "boards"
     }
 

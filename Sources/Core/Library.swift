@@ -309,6 +309,11 @@ final class Library: ObservableObject, WebBackend {
         set { change { $0.panel = newValue } }
     }
 
+    var reveal: Bool {
+        get { store.reveal }
+        set { change { $0.reveal = newValue } }
+    }
+
     func keep(browsers: [Browser]) { change { $0.browsers = browsers } }
 
     private static func cleanName(_ name: String, or fallback: String) -> String {

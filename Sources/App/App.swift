@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    /// Closing the clusters' window (its button, or ⌘W) goes back to the notch on Messages.
+    /// Closing the clusters' window (its red button, or ⌘W) goes back to the notch on Messages.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         backToNotch()
         return false
@@ -87,8 +87,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentView = NSHostingView(rootView: RootView(model: model, library: library))
             window.setFrameAutosaveName("clusters")
             if !window.setFrameUsingName("clusters") { window.center() }
-            // Its close button is leitmotif's own, back to the notch (see TopBar).
-            window.standardWindowButton(.closeButton)?.isHidden = true
             window.delegate = self
             self.window = window
         }
@@ -214,6 +212,8 @@ final class AppModel: ObservableObject {
             } else {
                 NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Messages.app"))
             }
+            // And Messages' list scrolled to it, if that's wanted (and allowed).
+            if library.reveal { MessagesSidebar.reveal() }
         }
     }
 

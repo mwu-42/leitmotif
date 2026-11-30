@@ -26,6 +26,7 @@ git clone <this repository> ~/leitmotif && cd ~/leitmotif
      Access → leitmotif on, then Quit and Reopen in leitmotif.
   2. **Contacts** (optional, for names instead of numbers): Use Contacts, in leitmotif.
   3. **Automation of Messages**: macOS asks the first time they send from leitmotif.
+  4. **Accessibility** (optional, to scroll Messages' list to the chat leitmotif opens): Settings → Allow….
 - **PC page** (optional): in leitmotif's Settings, turn on Your PC, choose Pair a browser, and open the address
   it shows in a browser on the PC (both on Tailscale; port 47670, the Mac's tailnet address only).
 - **Check:** `leitmotif clusters --json` prints the clusters' snapshot. It holds contacts' names: don't print

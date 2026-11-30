@@ -74,19 +74,6 @@ struct TopBar: View {
         .padding(.leading, 80) // the window's buttons
         .padding(.trailing, 14)
         .frame(height: 38)
-        .overlay(alignment: .leading) {
-            // Where the window's close button was: back to the notch on Messages.
-            Button { model.backToNotch() } label: {
-                Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .padding(.leading, 9)
-            .help("Back to the notch on Messages (⌘W)")
-            .accessibilityLabel("Back to the notch on Messages")
-        }
     }
 }
 
@@ -522,12 +509,20 @@ struct SettingsView: View {
                 }
             }
             Section(title: "On Messages") {
-                Toggle("Show the clusters in a tab on Messages' window while it's in front", isOn: Binding(get: { library.panel }, set: {
+                Toggle("Show the notch on Messages' window while it's in front", isOn: Binding(get: { library.panel }, set: {
                     library.panel = $0
                     model.panelChanged()
                 }))
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
+                Toggle("Scroll Messages' list of chats to the one leitmotif opens", isOn: Binding(get: { library.reveal }, set: { library.reveal = $0 }))
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                if library.reveal, !MessagesSidebar.allowed {
+                    Text("This needs Accessibility: macOS asks whether leitmotif may use it to scroll Messages' list.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Allow…") { MessagesSidebar.ask() }
+                }
             }
             if let web = model.web { PCSection(web: web) }
             Spacer(minLength: 0)

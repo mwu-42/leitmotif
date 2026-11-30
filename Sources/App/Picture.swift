@@ -48,7 +48,6 @@ enum Picture {
                 notch.hovering = mode == "notch-popped"
                 if mode == "notch-spread" {
                     notch.expanded = library.store.clusters.last?.id
-                    notch.expandedSub = library.store.clusters.last?.subclusters.first?.id
                 }
                 size = NSSize(width: screen.width, height: screen.height)
                 root = AnyView(ZStack(alignment: .topLeading) {

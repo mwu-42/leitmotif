@@ -11,7 +11,7 @@ import SwiftUI
 /// front.
 @MainActor
 final class PanelController {
-    static let messages = "com.apple.MobileSMS"
+    nonisolated static let messages = "com.apple.MobileSMS"
     /// Room round the notch for its shadow, on the sides away from Messages (clicks pass through it).
     static let margin: CGFloat = 18
 
@@ -74,7 +74,7 @@ final class PanelController {
         notch.stays = false
         notch.hovering = false
         notch.expanded = nil
-        notch.expandedSub = nil
+        notch.closedSubs = []
         spread = false
         pointedAt = nil
         leftAt = nil
@@ -94,7 +94,7 @@ final class PanelController {
         leftAt = nil
         notch.stays = stays
         notch.expanded = nil
-        notch.expandedSub = nil
+        notch.closedSubs = []
         // The window spreads first (the shape still drawn folded), then the shape springs open in it.
         spread = true
         layout(last.tab, last.popped, last.open)
@@ -113,7 +113,7 @@ final class PanelController {
             notch.isOpen = false
             notch.stays = false
             notch.expanded = nil
-            notch.expandedSub = nil
+            notch.closedSubs = []
         }
         leftAt = nil
         shrinking?.cancel()
@@ -235,10 +235,10 @@ final class NotchModel: ObservableObject {
     /// Clicked open: stays till it's clicked shut (or a chat in it is chosen).
     @Published var stays = false
     @Published var hovering = false
-    /// The cluster spread out to show all its chats (the rest stay stacked), and the sub-cluster spread
-    /// out within it.
+    /// The cluster spread out to show all its chats (the rest stay stacked); its sub-clusters show open,
+    /// but for those closed.
     @Published var expanded: String?
-    @Published var expandedSub: String?
+    @Published var closedSubs: Set<String> = []
     @Published var rects = Rects()
     var toggled: () -> Void = {}
     /// A chat was chosen in it: it folds.
@@ -382,7 +382,7 @@ struct ClusterStack: View {
 
     var id: String { sub?.id ?? cluster.id }
     var name: String { sub?.name ?? cluster.name }
-    var isSpread: Bool { sub == nil ? notch.expanded == cluster.id : notch.expandedSub == sub?.id }
+    var isSpread: Bool { sub.map { !notch.closedSubs.contains($0.id) } ?? (notch.expanded == cluster.id) }
     /// What's spread out shows only its own chats (its sub-clusters stack below them); the pile, all of them.
     var own: [Chat] { library.chats(on: cluster, sub: sub?.id) }
     var all: [Chat] { sub == nil ? library.chats(on: cluster) : own }
@@ -443,9 +443,10 @@ struct ClusterStack: View {
         .onTapGesture {
             withAnimation(Self.spread) {
                 if let sub {
-                    notch.expandedSub = isSpread ? nil : sub.id
+                    if isSpread { notch.closedSubs.insert(sub.id) } else { notch.closedSubs.remove(sub.id) }
                 } else {
-                    notch.expandedSub = nil
+                    // Opened: its sub-clusters open with it.
+                    notch.closedSubs = []
                     notch.expanded = isSpread ? nil : cluster.id
                 }
             }
