@@ -501,6 +501,13 @@ enum Tests {
         let entry = Snapshot.read(snapshotURL)?.clusters.first
         check(entry?.chats.count == 2 && entry?.subclusters?.first?.chats == [study.id, alex.id] && entry?.unread == library.chats(on: fam).reduce(0) { $0 + $1.unread },
               "the snapshot keeps every chat in the cluster's own list (Oyl's counts unchanged), and says which are in each sub-cluster")
+        let second = library.addSubcluster(named: "Cousins", in: family)
+        library.move(sub: second, in: family, to: 0)
+        check(library.store.clusters[0].subclusters.map(\.name) == ["Cousins", "Close family"], "sub-clusters reordered")
+        library.move(sub: second, in: family, to: 5)
+        check(library.store.clusters[0].subclusters.map(\.name) == ["Close family", "Cousins"], "and back, past the end")
+        check(Snapshot.read(snapshotURL)?.clusters.first?.subclusters?.map(\.name) == ["Close family", "Cousins"], "in that order for Oyl too")
+        library.delete(sub: second, in: family)
         library.rename(sub: group, in: family, to: "Parents")
         library.move(chat: alex.id, from: family, to: family)
         fam = library.store.clusters[0]

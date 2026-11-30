@@ -273,6 +273,15 @@ final class Library: ObservableObject, WebBackend {
         }
     }
 
+    /// Moves a sub-cluster to `index` among its cluster's sub-clusters.
+    func move(sub id: String, in cluster: String, to index: Int) {
+        change { store in
+            guard let i = store.clusters.firstIndex(where: { $0.id == cluster }), let from = store.clusters[i].subclusters.firstIndex(where: { $0.id == id }) else { return }
+            let sub = store.clusters[i].subclusters.remove(at: from)
+            store.clusters[i].subclusters.insert(sub, at: max(0, min(index, store.clusters[i].subclusters.count)))
+        }
+    }
+
     /// Deletes a sub-cluster; its chats stay in the cluster.
     func delete(sub id: String, in cluster: String) {
         change { store in

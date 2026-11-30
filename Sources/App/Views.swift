@@ -296,6 +296,10 @@ struct SubclusterSection: View {
                     Button("Add chats…") { model.sheet = .addChats(cluster: cluster.id, sub: sub.id) }
                     Button("Rename") { model.renaming = sub.id }
                     Divider()
+                    let at = cluster.subclusters.firstIndex { $0.id == sub.id } ?? 0
+                    Button("Move up") { library.move(sub: sub.id, in: cluster.id, to: at - 1) }.disabled(at == 0)
+                    Button("Move down") { library.move(sub: sub.id, in: cluster.id, to: at + 1) }.disabled(at == cluster.subclusters.count - 1)
+                    Divider()
                     Button("Delete sub-cluster (its chats stay in \(cluster.name))", role: .destructive) { library.delete(sub: sub.id, in: cluster.id) }
                 } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton)
