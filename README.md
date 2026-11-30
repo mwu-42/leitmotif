@@ -22,7 +22,9 @@ your iPhone clears its mark here within a second or two.
 without leaving it: type and press Return (or ⌘Return), and attach files with the paperclip. leitmotif sends
 through Messages itself, by AppleScript, as BlueBubbles does without its Private API: to the chat by its id,
 and for a one-to-one chat, failing that, to the person on iMessage. The first time, macOS asks whether
-leitmotif may control Messages. A file is first copied into a folder of leitmotif's own in Messages'
+leitmotif may control Messages. If Messages takes too long to answer, leitmotif says the message may have gone
+and doesn't try another way, so nothing is ever sent twice. Text goes to Messages exactly as typed (accents and
+Korean included). A file is first copied into a folder of leitmotif's own in Messages'
 attachments folder (`~/Library/Messages/Attachments/leitmotif`), which Messages sends from without copying
 again, so those copies are kept, as Messages' own are.
 
@@ -40,7 +42,8 @@ holds Messages up. Most message text since macOS 13 is stored in an archived for
 itself.
 
 **Full Disk Access.** macOS keeps Messages' database behind Full Disk Access. Until leitmotif has it, the window
-says so and why, with a button to the right page of System Settings. Your boards are still there to see and
+says so and why, with a button to the right page of System Settings, and Quit and Reopen (macOS lets an
+app in only from its next start). Your boards are still there to see and
 change, but their chats can't be shown.
 
 **Names.** With your say-so (Use Contacts, in the window or in Settings), leitmotif shows your contacts' names
@@ -59,13 +62,19 @@ boards to your Windows PC: open the address Settings shows (your Mac's Tailscale
 address, on port 47670) in any browser. Nothing is installed on the PC. leitmotif listens on your Mac's
 tailnet address only, never on its other networks, so only your own devices on Tailscale can reach it. The
 first time, the page asks for a code: choose Pair a browser in Settings and type the six digits it shows
-(they work once, for five minutes, five tries). The browser then keeps a key of its own; Forget paired
+(they work once, for five minutes, five tries; Settings says when a code's used up). The browser then keeps a key of its own; Forget paired
 browsers takes them all away. On the page, the boards sit side by side as on the Mac, with the same marks.
 Click a chat to read it beside them, photos and videos shown (iPhone photos made JPEG and voice messages
 made M4A, so Windows can show and play them), and other files to download. New messages arrive within a
-few seconds. You can reply from the page, and attach files. Only chats on your boards are reachable from the
+few seconds. You can reply from the page, and attach files: a draft
+stays with its chat, files chosen for one chat never go to another, and a message that couldn't be sent says
+why. Videos play from where you seek, and a photo still downloading to the Mac is tried again. Only chats on your boards are reachable from the
 page. Reading a chat there doesn't mark it read in Messages (that needs the Private API). The setting is off
 until you turn it on, and the page stops when Tailscale isn't running.
+
+**One at a time.** Only one leitmotif runs: opening it again brings the running one forward, and typing
+`leitmotif` alone in a terminal prints what it does. It keeps itself awake (without keeping the Mac awake) so
+it still looks at Messages every second with its window closed.
 
 **Privacy.** Your messages, names and numbers stay on your devices. leitmotif's logs hold only ids (a chat's
 id is a salted hash, never its number) and counts. Its files are readable by you alone.

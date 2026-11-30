@@ -24,6 +24,7 @@ enum Page {
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -112,7 +113,9 @@ button.plain:disabled { opacity: .4; cursor: default; }
     static let script = #"""
 "use strict";
 const $ = (id) => document.getElementById(id);
-const state = { boards: [], seen: "", open: null, openChanged: null, messages: [], more: false, pending: [], files: [] };
+const fresh = () => ({ boards: [], seen: "", open: null, openChanged: null, messages: [], more: false, cursor: null,
+  pending: [], files: [], drafts: {}, media: new Map(), stick: true, loading: false, earlier: false });
+let state = fresh();
 const POLL = 3000;
 
 async function api(path, options = {}) {
@@ -122,18 +125,37 @@ async function api(path, options = {}) {
   return response;
 }
 
-function showPair() { $("app").hidden = true; $("pair").style.display = "block"; $("status").textContent = "Not paired"; $("code").focus(); }
+// Unpaired (or forgotten): nothing of the boards is left on the page.
+function showPair() {
+  const wasShown = $("pair").style.display === "block";
+  state = fresh();
+  $("boards").replaceChildren();
+  $("messages").replaceChildren();
+  $("chat").classList.remove("shown");
+  $("app").hidden = true;
+  $("pair").style.display = "block";
+  $("status").textContent = "Not paired";
+  document.title = "leitmotif";
+  if (!wasShown) $("code").focus();
+}
 function showApp() { $("pair").style.display = "none"; $("app").hidden = false; }
 
+let pairing = false, lastTried = "";
 $("pair-form").addEventListener("submit", (e) => { e.preventDefault(); tryPair(); });
 $("code").addEventListener("input", () => { if ($("code").value.replace(/\D/g, "").length === 6) tryPair(); });
 async function tryPair() {
   const code = $("code").value.replace(/\D/g, "");
-  const response = await fetch("/api/pair", { method: "POST", headers: { "X-Leitmotif": "1", "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
-  if (response.ok) { $("code").value = ""; $("pair-err").textContent = ""; showApp(); poll(); return; }
-  const answer = await response.json().catch(() => ({}));
-  $("pair-err").textContent = answer.error || "That didn't work.";
-  $("code").select();
+  // One try at a time, and the same wrong code not tried twice (each wrong try uses up one of five).
+  if (pairing || code.length !== 6 || code === lastTried) return;
+  pairing = true;
+  try {
+    const response = await fetch("/api/pair", { method: "POST", headers: { "X-Leitmotif": "1", "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+    if (response.ok) { lastTried = ""; $("code").value = ""; $("pair-err").textContent = ""; showApp(); poll(); return; }
+    lastTried = code;
+    const answer = await response.json().catch(() => ({}));
+    $("pair-err").textContent = answer.error || "That didn't work.";
+    $("code").select();
+  } finally { pairing = false; }
 }
 
 function when(ms) {
@@ -155,10 +177,9 @@ function el(tag, cls, text) {
 function renderBoards() {
   const root = $("boards");
   root.replaceChildren();
-  let total = 0;
+  const counted = new Map();
   if (!state.boards.length) root.append(el("div", "empty", "No boards yet. Make one in leitmotif on your Mac."));
   for (const board of state.boards) {
-    total += board.unread;
     const column = el("section", "board");
     column.setAttribute("aria-label", board.name);
     const head = el("h2", "", board.name);
@@ -167,6 +188,7 @@ function renderBoards() {
     const list = el("ul");
     if (!board.chats.length) list.append(el("li", "empty", "No chats on this board."));
     for (const chat of board.chats) {
+      counted.set(chat.id, chat.unread);
       const item = el("li");
       const button = el("button", (chat.unread ? "unread" : "") + (state.open && state.open.id === chat.id ? " open" : ""));
       button.type = "button";
@@ -181,6 +203,8 @@ function renderBoards() {
     column.append(list);
     root.append(column);
   }
+  // Each chat once, however many boards it's on.
+  const total = Array.from(counted.values()).reduce((a, b) => a + b, 0);
   document.title = (total ? "(" + total + ") " : "") + "leitmotif";
 }
 
@@ -204,7 +228,7 @@ async function poll() {
     if (state.open) {
       const chat = findChat(state.open.id);
       if (!chat) closeChat();
-      else if (chat.changed !== state.openChanged) loadMessages(false);
+      else if (chat.changed !== state.openChanged || state.media.size && retryWanted()) loadMessages(false);
     }
   } catch (error) {
     if (error.message !== "unpaired") $("status").textContent = "Can't reach the Mac";
@@ -212,77 +236,129 @@ async function poll() {
 }
 
 async function openChat(chat) {
+  if (state.open) state.drafts[state.open.id] = text.value;
   state.open = chat;
   state.openChanged = null;
   state.messages = [];
-  state.pending = [];
+  state.more = false;
+  state.cursor = null;
+  state.media = new Map();
+  state.stick = true;
+  // Files chosen for one chat never go to another.
+  state.files = [];
+  $("file").value = "";
+  $("files").style.display = "none";
+  text.value = state.drafts[chat.id] || "";
+  text.style.height = "auto";
   $("chat-name").textContent = chat.name;
   $("chat").classList.add("shown");
   $("messages").replaceChildren();
-  delete $("messages").dataset.chat;
   renderBoards();
   await loadMessages(false);
-  $("text").focus();
+  text.focus();
 }
 
-function closeChat() { state.open = null; $("chat").classList.remove("shown"); renderBoards(); }
+function closeChat() {
+  if (state.open) state.drafts[state.open.id] = text.value;
+  state.open = null;
+  $("chat").classList.remove("shown");
+  renderBoards();
+}
 $("close").addEventListener("click", closeChat);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.open) closeChat(); });
+$("messages").addEventListener("scroll", () => {
+  const box = $("messages");
+  state.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+});
 
+// The newest page, merged with what's loaded (earlier pages kept); or, `earlier`, the page before.
 async function loadMessages(earlier) {
   const chat = state.open;
   if (!chat) return;
+  if (earlier && (state.earlier || !state.more || !state.cursor)) return;
   let path = "/api/messages?chat=" + encodeURIComponent(chat.id);
-  if (earlier && state.messages.length) path += "&before=" + state.messages[0].id;
+  if (earlier) path += "&before=" + encodeURIComponent(state.cursor);
+  if (earlier) state.earlier = true;
   try {
     const response = await api(path);
-    if (!response.ok) return;
+    if (!response.ok || state.open !== chat) return;
     const answer = await response.json();
     if (state.open !== chat) return;
     const box = $("messages");
-    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    if (earlier) state.messages = answer.messages.concat(state.messages);
-    else {
-      state.messages = answer.messages;
+    const height = box.scrollHeight;
+    if (earlier) {
+      const known = new Set(state.messages.map((m) => m.id));
+      state.messages = answer.messages.filter((m) => !known.has(m.id)).concat(state.messages);
       state.more = answer.more;
+      state.cursor = answer.cursor;
+    } else {
+      const first = answer.messages[0];
+      if (first && state.messages.some((m) => m.id === first.id)) {
+        const newer = new Set(answer.messages.map((m) => m.id));
+        state.messages = state.messages.filter((m) => !newer.has(m.id) && (m.date < first.date || (m.date === first.date && m.id < first.id))).concat(answer.messages);
+      } else {
+        state.messages = answer.messages;
+        state.more = answer.more;
+        state.cursor = answer.cursor;
+      }
       const current = findChat(chat.id);
       state.openChanged = current ? current.changed : null;
-      state.pending = state.pending.filter((p) => p.failed);
+      // Sent and now in Messages: their stand-ins go (a failed one stays, saying so).
+      state.pending = state.pending.filter((p) => !p.done);
     }
-    if (earlier) state.more = answer.more;
-    const height = box.scrollHeight;
-    const first = !box.dataset.chat || box.dataset.chat !== chat.id;
-    box.dataset.chat = chat.id;
     renderMessages();
-    // Kept where it was if the owner has scrolled up to read; to the newest otherwise.
     if (earlier) box.scrollTop = box.scrollHeight - height;
-    else if (first || atBottom) box.scrollTop = box.scrollHeight;
-  } catch (error) {}
+    else if (state.stick) box.scrollTop = box.scrollHeight;
+  } catch (error) {
+  } finally {
+    if (earlier) state.earlier = false;
+  }
 }
 
 function renderMessages() {
   const box = $("messages");
-  box.replaceChildren();
+  const nodes = [];
   if (state.more) {
     const more = el("button", "plain", "Earlier messages");
     more.id = "more";
     more.type = "button";
     more.addEventListener("click", () => loadMessages(true));
-    box.append(more);
+    nodes.push(more);
   }
   let last = null;
   const group = state.open && state.open.group;
   for (const m of state.messages) {
-    if (!last || m.date - last.date > 3600000) box.append(el("div", "sep", new Date(m.date).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
-    if (group && !m.fromMe && m.sender && (!last || last.sender !== m.sender || last.fromMe)) box.append(el("div", "from", m.sender));
-    for (const a of m.attachments) box.append(attachment(a, m.fromMe));
-    if (m.text) box.append(el("div", "msg" + (m.fromMe ? " mine" : ""), m.text));
+    if (!last || m.date - last.date > 3600000) nodes.push(el("div", "sep", new Date(m.date).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
+    if (group && !m.fromMe && m.sender && (!last || last.sender !== m.sender || last.fromMe)) nodes.push(el("div", "from", m.sender));
+    for (const a of m.attachments) nodes.push(attachment(a, m.fromMe));
+    if (m.text) nodes.push(el("div", "msg" + (m.fromMe ? " mine" : ""), m.text));
     last = m;
   }
-  for (const p of state.pending) box.append(el("div", "msg mine " + (p.failed ? "failed" : "pending"), p.failed ? p.label + " (not sent: " + p.failed + ")" : p.label));
+  const open = state.open && state.open.id;
+  for (const p of state.pending) {
+    if (p.chat !== open) continue;
+    nodes.push(el("div", "msg mine " + (p.failed ? "failed" : "pending"), p.failed ? p.label + " (not sent: " + p.failed + ")" : p.label));
+  }
+  // Media elements are the same ones each time, so a video or voice message playing keeps playing.
+  box.replaceChildren(...nodes);
+}
+
+function retryWanted() {
+  for (const node of state.media.values()) if (node.dataset.broken === "1" && Number(node.dataset.tries) < 4) return true;
+  return false;
 }
 
 function attachment(a, mine) {
+  const kept = state.media.get(a.id);
+  if (kept) {
+    // A photo that wasn't on the Mac yet (still downloading): tried again.
+    const img = kept.querySelector("img");
+    if (img && kept.dataset.broken === "1" && Number(kept.dataset.tries) < 4) {
+      kept.dataset.broken = "0";
+      img.src = "/api/attachment?id=" + a.id + "&try=" + kept.dataset.tries;
+    }
+    return kept;
+  }
   const bubble = el("div", "msg" + (mine ? " mine" : ""));
   const src = "/api/attachment?id=" + a.id;
   if (a.kind === "image") {
@@ -290,6 +366,9 @@ function attachment(a, mine) {
     img.src = src;
     img.alt = a.name;
     img.loading = "lazy";
+    bubble.dataset.tries = "0";
+    img.addEventListener("load", () => { if (state.stick) $("messages").scrollTop = $("messages").scrollHeight; });
+    img.addEventListener("error", () => { bubble.dataset.broken = "1"; bubble.dataset.tries = String(Number(bubble.dataset.tries) + 1); });
     const link = el("a");
     link.href = src;
     link.target = "_blank";
@@ -313,6 +392,7 @@ function attachment(a, mine) {
     link.download = a.name;
     bubble.append(link);
   }
+  state.media.set(a.id, bubble);
   return bubble;
 }
 
@@ -335,21 +415,25 @@ $("send").addEventListener("submit", async (e) => {
   if (!body && !files.length) return;
   text.value = "";
   text.style.height = "auto";
+  delete state.drafts[chat.id];
   state.files = [];
   $("file").value = "";
   $("files").style.display = "none";
   const jobs = files.map((f) => ({ label: "📎 " + f.name, run: () => api("/api/send-file?chat=" + encodeURIComponent(chat.id) + "&name=" + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f }) }));
   if (body) jobs.push({ label: body, run: () => api("/api/send?chat=" + encodeURIComponent(chat.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: body }) }) });
   for (const job of jobs) {
-    const pending = { label: job.label, failed: null };
+    const pending = { label: job.label, failed: null, done: false, chat: chat.id };
     state.pending.push(pending);
     renderMessages();
-    $("messages").scrollTop = $("messages").scrollHeight;
+    if (state.open === chat) { state.stick = true; $("messages").scrollTop = $("messages").scrollHeight; }
     try {
       const response = await job.run();
-      if (!response.ok) pending.failed = ((await response.json().catch(() => ({}))).error) || "error " + response.status;
-    } catch (error) { pending.failed = error.message; }
+      if (response.ok) pending.done = true;
+      else pending.failed = ((await response.json().catch(() => ({}))).error) || "error " + response.status;
+    } catch (error) { pending.failed = error.message === "unpaired" ? "this browser isn't paired" : "the Mac didn't answer, so it may have gone: look before trying again"; }
     renderMessages();
+    // One that failed stops the rest, so nothing goes out of order.
+    if (pending.failed) break;
   }
   setTimeout(poll, 800);
 });

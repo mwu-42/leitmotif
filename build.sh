@@ -1,7 +1,9 @@
 #!/bin/bash
 # Builds build/leitmotif.app with the Xcode Command Line Tools (no Xcode project, as toyl and Oyl are
 # built), installs it in ~/Applications and links the `leitmotif` command into ~/.local/bin.
-# Usage: ./build.sh               build and install (reopened behind your work if it was open)
+# Usage: ./build.sh               build and install (but not over a running leitmotif)
+#        ./build.sh --replace     build and install over a running leitmotif: it's quit, then reopened
+#                                 behind your work (agents: only when the owner asks)
 #        ./build.sh --no-install  just build build/leitmotif.app
 # It never opens leitmotif on its own: the first launch is the owner's.
 set -euo pipefail
@@ -72,6 +74,10 @@ echo "Built $APP"
 
 # The app (not a command-line leitmotif, which runs with a subcommand).
 running=0
+if pgrep -f 'leitmotif\.app/Contents/MacOS/leitmotif$' >/dev/null && [[ "${1:-}" != "--replace" ]]; then
+    echo "leitmotif is running, so it's left as it is: built $APP only. ./build.sh --replace quits it and installs this."
+    exit 0
+fi
 if pgrep -f 'leitmotif\.app/Contents/MacOS/leitmotif$' >/dev/null; then
     running=1
     osascript -e 'quit app id "local.leitmotif"' >/dev/null 2>&1 || true

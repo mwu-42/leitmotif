@@ -84,18 +84,20 @@ final class PanelController {
     }
 
     /// Messages' main window, in AppKit's coordinates (from the bottom left of the main screen): its
-    /// frontmost ordinary window on screen, big enough to be the conversation window.
+    /// biggest ordinary window on screen (not its Settings window, or a sheet), big enough to be the
+    /// conversation window.
     static func messagesWindow(_ pid: pid_t) -> NSRect? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         let primary = NSScreen.screens.first?.frame.height ?? 0
+        var best: CGRect?
         for info in list {
             guard info[kCGWindowOwnerPID as String] as? pid_t == pid, info[kCGWindowLayer as String] as? Int == 0,
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = info[kCGWindowBounds as String] as? [String: Any],
                   let cg = CGRect(dictionaryRepresentation: bounds as CFDictionary), cg.width >= 300, cg.height >= 200 else { continue }
-            return NSRect(x: cg.minX, y: primary - cg.maxY, width: cg.width, height: cg.height)
+            if best.map({ cg.width * cg.height > $0.width * $0.height }) ?? true { best = cg }
         }
-        return nil
+        return best.map { NSRect(x: $0.minX, y: primary - $0.maxY, width: $0.width, height: $0.height) }
     }
 }
 

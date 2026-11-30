@@ -27,7 +27,13 @@ enum Tests {
             print("Run the tests with ./test.sh: they need a scratch LEITMOTIF_HOME and LEITMOTIF_CHATDB.")
             exit(2)
         }
-        scratch = URL(fileURLWithPath: home, isDirectory: true)
+        scratch = URL(fileURLWithPath: home, isDirectory: true).standardizedFileURL
+        // It's emptied first, so only ever a folder in a temporary place.
+        let temporary = [FileManager.default.temporaryDirectory.standardizedFileURL.path, "/tmp/", "/private/tmp/", "/private/var/folders/"]
+        guard temporary.contains(where: { scratch.path.hasPrefix($0) && scratch.path.count > $0.count + 1 }) else {
+            print("LEITMOTIF_HOME must be a folder in a temporary place (it's emptied first).")
+            exit(2)
+        }
         try? FileManager.default.removeItem(at: scratch)
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         if CommandLine.arguments.contains("--demo") { return await demo(db: URL(fileURLWithPath: db)) }
@@ -103,6 +109,10 @@ enum Tests {
         check(people.name(of: "+15550002222") == nil, "someone unknown")
         check(people.name(of: "12345") == nil, "a short code matches only exactly")
         check(Names.pretty("+15550003333") == "+1 (555) 000-3333", "a number made readable")
+        let abroad = Names([(name: "Lee Local", handles: ["2555 1234"]), (name: "Ula UK", handles: ["020 7946 0018"])])
+        check(abroad.name(of: "+13125551234") == nil && abroad.name(of: "+14125551234") == nil, "an unrelated number doesn't borrow a name")
+        check(abroad.name(of: "+6525551234") == "Lee Local", "a number saved without its country code, matched with it")
+        check(abroad.name(of: "+442079460018") == "Ula UK", "a number saved with its trunk 0")
         check(Names.pretty("+447700900123") == "+447700900123", "a number from elsewhere as it is")
         var group = Chat(id: "c", guids: [], rowids: [], identifier: "chat1", isGroup: true, displayName: nil,
                          handles: ["+15550001111", "+15550003333", "5550004444"])
@@ -133,6 +143,10 @@ enum Tests {
         check(fresh.boards.isEmpty, "an unreadable store starts fresh")
         let aside = (try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)) ?? []
         check(aside.contains { $0.contains("unreadable") }, "and the unreadable one is set aside, not lost")
+        let older = Data(#"{"leitmotif": 1, "salt": "abc", "boards": [{"id": "b1", "name": "School", "chats": ["c1"]}], "later": true}"#.utf8)
+        try? older.write(to: url)
+        let tolerant = StoreFile.loadOrCreate(at: url)
+        check(tolerant.salt == "abc" && tolerant.boards.first?.chats == ["c1"] && tolerant.panel && !tolerant.web, "a store missing fields (or with new ones) keeps its boards and salt")
     }
 
     // MARK: HTTP
@@ -148,6 +162,11 @@ enum Tests {
         } else { check(false, "a whole request") }
         check(WebRequest.parse(Data("POST / HTTP/1.1\r\nContent-Length: 5000\r\n\r\n".utf8), bodyLimit: limit) == .tooLarge, "too large")
         check(WebRequest.parse(Data("NONSENSE\r\n\r\n".utf8), bodyLimit: limit) == .bad, "nonsense")
+        for odd in ["/?=", "/api/state?a=1&=&b", "/?==x&&"] {
+            if case let .complete(request) = WebRequest.parse(Data("GET \(odd) HTTP/1.1\r\nHost: x\r\n\r\n".utf8), bodyLimit: limit) {
+                check(request.query[""] == nil, "an odd query (\(odd)) read without a crash")
+            } else { check(false, "an odd query (\(odd)) read") }
+        }
         check(WebRequest.parse(Data("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".utf8), bodyLimit: limit) == .bad, "no chunked bodies")
         let html = String(decoding: WebResponse(status: 200, type: "text/html; charset=utf-8").serialized, as: UTF8.self)
         check(html.contains("script-src 'self'") && html.contains("X-Frame-Options: DENY"), "the page's policy")
@@ -167,6 +186,19 @@ enum Tests {
         let full = CGRect(x: 0, y: 0, width: 1440, height: 875)
         check(Beside.place(width: 250, gap: 8, beside: full, screens: [screen]) == CGRect(x: 1182, y: 155, width: 250, height: 720), "inside a full-screen window")
         check(Beside.place(width: 250, gap: 8, beside: CGRect(x: 0, y: 0, width: 400, height: 80), screens: [screen]) == nil, "nowhere for a sliver")
+        let straddling = CGRect(x: 1400, y: 300, width: 900, height: 700)
+        check(Beside.place(width: 250, gap: 8, beside: straddling, screens: [screen, second]) == CGRect(x: 2308, y: 300, width: 250, height: 700),
+              "beside a window on the screen holding most of it")
+
+        // Parts of an attachment, as a video asks for them.
+        check(Attachments.bytes("bytes=0-", size: 100)! == (0, 99) && Attachments.bytes("bytes=10-19", size: 100)! == (10, 19), "byte ranges")
+        check(Attachments.bytes("bytes=-30", size: 100)! == (70, 99) && Attachments.bytes("bytes=200-", size: 100) == nil, "from the end, or outside")
+        let clip = scratch.appendingPathComponent("clip.mov")
+        try? Data((0..<100).map { UInt8($0) }).write(to: clip)
+        let part = Attachments.response(for: AttachmentFile(url: clip, name: "clip.mov", mime: "video/quicktime", uti: nil, chats: []), range: "bytes=10-13")
+        check(part.status == 206 && part.body == Data([10, 11, 12, 13]) && part.headers["Content-Range"] == "bytes 10-13/100", "a part of a video")
+        let whole = Attachments.response(for: AttachmentFile(url: clip, name: "clip.mov", mime: "video/quicktime", uti: nil, chats: [], complete: false))
+        check(whole.status == 200 && whole.body.count == 100 && whole.headers["Cache-Control"] == "no-store", "a file still coming isn't kept by the browser")
     }
 
     // MARK: Sending (dry run only)
@@ -198,6 +230,24 @@ enum Tests {
         let both = DryRun()
         both.failing = 5
         check(await Sender.send(Sender.plans(text: "hello", to: alex), with: both) != nil, "an error when nothing works")
+        // A timeout may have sent it: never tried again another way (that would send it twice).
+        let slow = DryRun()
+        slow.failing = 1
+        slow.failure = SendError("timed out", kind: .uncertain)
+        let slowly = await Sender.send(Sender.plans(text: "hello", to: alex), with: slow)
+        check(slowly?.kind == .uncertain && slow.plans.count == 1, "no fallback after a timeout")
+        let denied = DryRun()
+        denied.failing = 1
+        denied.failure = SendError("not allowed", kind: .notAllowed)
+        check(await Sender.send(Sender.plans(text: "hello", to: alex), with: denied)?.kind == .notAllowed && denied.plans.count == 1, "nor when it isn't allowed")
+        let nul = DryRun()
+        _ = await Sender.send(Sender.plans(text: "a\u{0}b", to: alex), with: nul)
+        check(nul.plans.first?.arguments.last == "ab", "a NUL taken out (a program can't be given one)")
+        // Text passed to a program byte for byte (Foundation's Process would decompose it).
+        let words = "가 é café"
+        let echoed = try? Spawn.run("/usr/bin/printf", ["%s", words], wait: 5)
+        check(echoed.map { Array($0.output.unicodeScalars) == Array(words.unicodeScalars) } == true, "text reaches a program unchanged (composed)")
+        check((try? Spawn.run("/bin/sleep", ["5"], wait: 0.3))?.timedOut == true, "a program that takes too long is stopped")
         let folder = scratch.appendingPathComponent("outgoing", isDirectory: true)
         let staged = try? Sender.stage(Data("x".utf8), named: "../../evil/.hidden name.txt", in: folder)
         check(staged?.lastPathComponent == "hidden name.txt", "a staged file's name made safe")
@@ -278,7 +328,7 @@ enum Tests {
         check(page.messages.last?.attachments == [AttachmentItem(id: world.image, name: "IMG_0001.HEIC", kind: "image")], "an attachment")
         let short = try? reader.messages(of: alex, limit: 2, names: people)
         check(short?.messages.map(\.text) == ["how are you 👋", ""] && short?.more == true, "the newest two, and more before them")
-        let earlier = try? reader.messages(of: alex, before: short?.messages.first?.id, limit: 2, names: people)
+        let earlier = try? reader.messages(of: alex, before: short?.cursor, limit: 2, names: people)
         check(earlier?.messages.map(\.text) == ["phantom: left unread before the last one read", "good"], "paging back")
         let groupPage = try? reader.messages(of: study, names: people)
         check(groupPage?.messages.first?.sender == "Sam Sample" && groupPage?.messages.count == 2, "a group's sender named; its rename left out")
@@ -298,6 +348,23 @@ enum Tests {
         }
         check(MessagesReader.date(MessagesReader.stamp(world.db.now)).timeIntervalSince(world.db.now) < 0.001, "times round trip")
         check(MessagesReader.date(600_000_000).timeIntervalSinceReferenceDate == 600_000_000, "old-style seconds read as seconds")
+
+        // A chat whose newest messages have nothing to show (an app's balloons): its older ones still come.
+        let balloons = world.db.chat("any;-;+15550008888", identifier: "+15550008888", handles: [world.db.handle("+15550008888")])
+        world.db.message(in: balloons, from: nil, "the real one", ago: 90_000)
+        for i in 0..<70 { world.db.message(in: balloons, from: nil, "\u{FFFC}", ago: Double(80_000 - i)) }
+        if let chat = (try? reader.chats(names: people))?.first(where: { $0.identifier == "+15550008888" }) {
+            let page = try? reader.messages(of: chat, limit: 20, names: people)
+            check(page?.messages.map(\.text) == ["the real one"] && page?.more == false, "past a run of messages with nothing to show")
+        } else { check(false, "the balloons' chat") }
+
+        // Reading only what's new gives what reading everything does.
+        let whole = try? reader.chats(names: people, since: nil)
+        world.db.message(in: world.study, from: 3, "late news", ago: 2, read: false)
+        let bit = try? reader.chats(names: people, since: whole?.newest)
+        let again = try? reader.chats(names: people, since: nil)
+        check(bit != nil && bit?.chats == again?.chats && bit?.newest == again?.newest, "a read of what's new matches a whole one")
+        check(bit?.chats.first?.name == "Study group" && bit?.chats.first?.unread == 2, "and has the new message")
     }
 
     // MARK: The library: boards, snapshot, changes
@@ -344,6 +411,14 @@ enum Tests {
         await library.reload()
         check(library.chat(alex.id)?.unread == 0, "read on another device: no longer unread")
 
+        library.move(chat: study.id, from: school, to: family)
+        check(library.store.boards[0].chats == [alex.id, study.id] && library.store.boards[1].chats.isEmpty, "a chat moved between boards in one go")
+        library.move(chat: study.id, from: family, to: school)
+        check(library.unreadOnBoards == library.chats(on: library.store.boards[0]).reduce(0) { $0 + $1.unread } + library.chats(on: library.store.boards[1]).reduce(0) { $0 + $1.unread },
+              "new messages on the boards, each chat once")
+        library.add(chat: alex.id, to: school)
+        check(library.unreadOnBoards == library.chats.filter { [alex.id, study.id].contains($0.id) }.reduce(0) { $0 + $1.unread }, "a chat on two boards counted once")
+        library.remove(chat: alex.id, from: school)
         library.move(board: school, to: 0)
         check(library.store.boards.map(\.name) == ["School", "Family"], "boards reordered")
         library.remove(chat: alex.id, from: family)
@@ -366,6 +441,20 @@ enum Tests {
                   && path.hasSuffix("/notes.txt") && (try? Data(contentsOf: URL(fileURLWithPath: path))) == Data("hello".utf8), "copied, then sent")
         }
         check(await library.send(text: "  ", to: alex) != nil, "nothing to send from the Mac either")
+        // A file that surely didn't go isn't kept; one that may have (a timeout) is.
+        let denying = DryRun()
+        denying.failing = 2
+        denying.failure = SendError("not allowed", kind: .notAllowed)
+        let refused = Library(storeURL: home.appendingPathComponent("r.json"), snapshotURL: home.appendingPathComponent("r-boards.json"),
+                              chatDB: world.db.url, runner: denying, outgoing: home.appendingPathComponent("refused", isDirectory: true))
+        _ = await refused.send(file: Data("x".utf8), named: "a.txt", to: alex)
+        let leftover = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("refused").path)) ?? []
+        check(leftover.isEmpty, "a refused file's copy is taken away")
+        denying.failing = 1
+        denying.failure = SendError("timed out", kind: .uncertain)
+        _ = await refused.send(file: Data("x".utf8), named: "b.txt", to: alex)
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("refused").path)) ?? []
+        check(kept.count == 1, "a timed-out file's copy is kept (Messages may still send it)")
         let sentBefore = dry.plans.count
         check(await library.send(text: "hi", to: alex) == nil && dry.plans.count == sentBefore + 1, "text from the Mac (dry run)")
 
@@ -394,6 +483,8 @@ enum Tests {
         access.hosts = ["127.0.0.1"]
         var kept: [Browser] = []
         access.changed = { kept = $0 }
+        var shown: Pairing?
+        access.pairingChanged = { shown = $0 }
 
         func request(_ method: String, _ path: String, body: Data = Data(), cookie: String? = nil, header: Bool = true,
                      host: String = "127.0.0.1:47670") async -> WebResponse {
@@ -423,7 +514,9 @@ enum Tests {
 
         access.startPairing(code: "123456")
         for _ in 0..<Pairing.mostTries { _ = await request("POST", "/api/pair", body: code("000000")) }
-        check((await request("POST", "/api/pair", body: code("123456"))).status == 403, "five wrong tries spend the code")
+        let spent = await request("POST", "/api/pair", body: code("123456"))
+        check(spent.status == 403 && (json(spent)["error"] as? String ?? "").contains("used up"), "five wrong tries spend the code, and the page says so")
+        check(shown?.tries == Pairing.mostTries, "the Mac sees the tries")
         access.startPairing(at: Date().addingTimeInterval(-Pairing.lasts - 1), code: "123456")
         check((await request("POST", "/api/pair", body: code("123456"))).status == 403, "a code lasts five minutes")
 
@@ -433,7 +526,19 @@ enum Tests {
         check(paired.status == 200 && cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"), "paired: a key as a cookie")
         let key = String(cookie.dropFirst("leitmotif=".count).prefix { $0 != ";" })
         check(kept.count == 1 && kept[0].name == "Edge on Windows" && kept[0].hash != key, "the browser kept by its key's hash")
-        check(access.pairing?.paired == "Edge on Windows", "the Mac sees which browser paired")
+        check(access.pairing?.paired == "Edge on Windows" && shown?.paired == "Edge on Windows", "the Mac sees which browser paired")
+        // A request's head judged before its body is read.
+        let gate = access.gate
+        func head(_ method: String, _ path: String, length: Int, cookie: String? = nil, host: String = "127.0.0.1") -> WebRequest {
+            var headers = ["host": host, "content-length": String(length)]
+            if let cookie { headers["cookie"] = "leitmotif=\(cookie)" }
+            return WebRequest(method: method, path: path, headers: headers)
+        }
+        check(gate.admit(head("GET", "/", length: 0, host: "evil.example"))?.status == 421, "another host, before its body")
+        check(gate.admit(head("POST", "/api/send-file", length: 50 << 20))?.status == 401, "a big body from someone unpaired isn't read")
+        check(gate.admit(head("POST", "/api/send", length: 50 << 20, cookie: key))?.status == 413, "nor a big body to anything but a file")
+        check(gate.admit(head("POST", "/api/send-file", length: 50 << 20, cookie: key)) == nil, "a paired browser's file is")
+        check(gate.admit(head("POST", "/api/send", length: 300, cookie: nil)) == nil, "small ones are read (and judged after)")
         check((await request("POST", "/api/pair", body: code("654321"))).status == 403, "a code pairs one browser")
         check((await request("GET", "/api/state", cookie: String(repeating: "0", count: 64))).status == 401, "a made-up key")
 
@@ -443,6 +548,7 @@ enum Tests {
         check((await request("GET", "/api/messages?chat=\(trio.id)", cookie: key)).status == 404, "a chat not on a board is out of reach")
         let messages = json(await request("GET", "/api/messages?chat=\(alex.id)", cookie: key))
         check((messages["messages"] as? [[String: Any]])?.count == 5, "a board's chat's messages")
+        check(messages["more"] as? Bool == false, "all of them")
         let image = await request("GET", "/api/attachment?id=\(world.image)", cookie: key)
         check(image.status == 200 && image.type == "image/jpeg", "its photo, as JPEG")
         check((await request("GET", "/api/attachment?id=\(world.trioImage)", cookie: key)).status == 404, "another chat's photo is out of reach")
@@ -474,7 +580,8 @@ enum Tests {
         let access = WebAccess(browsers: [])
         access.hosts = ["127.0.0.1"]
         var port: UInt16?
-        let server = WebServer(only: .ipv4(.loopback), bodyLimit: WebAccess.bodyLimit, timeout: 10, respond: { request in
+        let gate = access.gate
+        let server = WebServer(only: .ipv4(.loopback), bodyLimit: WebAccess.bodyLimit, timeout: 10, admit: { gate.admit($0) }, respond: { request in
             await access.handle(request, backend: library)
         }, status: { status in
             if case let .listening(at) = status { port = at }
@@ -493,8 +600,12 @@ enum Tests {
             var upload = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/send-file?chat=x&name=a.bin")!)
             upload.httpMethod = "POST"
             upload.setValue("1", forHTTPHeaderField: "X-Leitmotif")
-            let (_, big) = try await session.upload(for: upload, from: Data(count: 8 << 20))
-            check((big as? HTTPURLResponse)?.statusCode == 401, "an 8 MB upload is taken in whole (and turned away unpaired)")
+            // Turned away on its head (unpaired), before its 8 MB are read: an answer, or the line cut.
+            if let (_, big) = try? await session.upload(for: upload, from: Data(count: 8 << 20)) {
+                check((big as? HTTPURLResponse)?.statusCode == 401, "an unpaired upload is turned away")
+            }
+            let (_, after) = try await session.data(from: URL(string: "http://127.0.0.1:\(port)/")!)
+            check((after as? HTTPURLResponse)?.statusCode == 200, "and the server carries on")
         } catch {
             check(false, "the server answers: \(error.localizedDescription)")
         }

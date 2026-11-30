@@ -16,3 +16,21 @@ entry. It already covers the snapshot's format (version 1), `readable`, how to t
 running, and leitmotif's port (47670, which Oyl must not use).
 
 When it's taken in, write `1` into `~/Oyl/.leitmotif-sync`.
+
+## 2 · 2026-11-29 · ringing chat by chat, and the Midnight pill's color
+
+Two corrections to `docs/oyl-integration.md` (now up to date with both). If entry 1 is still pending, take them in
+with it; if it's done, change what entry 1 made:
+
+- **The ring rule compares chat by chat.** Entry 1's document said to ring when the chosen *board's* `incoming`
+  grew and its `unread` was above 0. That rings wrongly: for a message already read on the phone while another chat
+  on the board has an old unread one, for a chat with an old unread message just added or moved onto the board,
+  and for yesterday's messages once Full Disk Access is granted. Keep each chat's last-seen `incoming` (by chat id)
+  and ring only when one chat's `incoming` grows and that same chat's `unread` is above 0. A chat new to the board,
+  a chat whose `incoming` was absent, and `readable` turning true are first sight: remember, don't ring.
+- **Midnight's badge color:** pass `.notchPill` the raw color in both looks. It applies `theme.tint` itself; passing
+  `theme.tint(color)` paled it twice.
+
+The snapshot's format and the command's output are unchanged.
+
+When it's taken in, write `2` into `~/Oyl/.leitmotif-sync`.

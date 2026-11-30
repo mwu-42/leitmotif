@@ -9,6 +9,9 @@ struct ChatView: View {
     let chatID: String
     @Local private var messages: [MessageItem] = []
     @Local private var more = false
+    @Local private var cursor: String?
+    @Local private var generation = 0
+    @Local private var loadingEarlier = false
     @Local private var draft = ""
     @Local private var files: [URL] = []
     @Local private var sending = false
@@ -87,16 +90,34 @@ struct ChatView: View {
         .onAppear { typing = true }
     }
 
+    /// The newest page, merged with what's loaded (earlier pages kept); or, `earlier`, the page before.
+    /// A load overtaken by a newer one is dropped.
     private func load(earlier: Bool) async {
         guard let chat else { return }
-        let before = earlier ? messages.first?.id : nil
-        guard let page = await library.messages(of: chat, before: before) else { return }
         if earlier {
-            messages = page.messages + messages
+            guard !loadingEarlier, more, let cursor else { return }
+            loadingEarlier = true
+            defer { loadingEarlier = false }
+            let mine = generation
+            guard let page = await library.messages(of: chat, before: cursor), mine == generation else { return }
+            let known = Set(messages.map(\.id))
+            messages = page.messages.filter { !known.contains($0.id) } + messages
+            more = page.more
+            self.cursor = page.cursor
+            return
+        }
+        generation += 1
+        let mine = generation
+        guard let page = await library.messages(of: chat, before: nil), mine == generation else { return }
+        if let first = page.messages.first, messages.contains(where: { $0.id == first.id }) {
+            // Older ones already loaded are kept, and the paging cursor with them.
+            let newer = Set(page.messages.map(\.id))
+            messages = messages.filter { !newer.contains($0.id) && ($0.date, $0.id) < (first.date, first.id) } + page.messages
         } else {
             messages = page.messages
+            more = page.more
+            cursor = page.cursor
         }
-        more = page.more
     }
 
     private func attach() {
@@ -118,15 +139,16 @@ struct ChatView: View {
             var failed: SendError?
             for file in attached {
                 if let error = await library.send(copyOf: file, to: chat) { failed = error; break }
+                // Sent: off the list, so trying again never sends it twice.
+                if let index = files.firstIndex(of: file) { files.remove(at: index) }
             }
-            if failed == nil, !text.isEmpty { failed = await library.send(text: text, to: chat) }
+            if failed == nil, !text.isEmpty {
+                failed = await library.send(text: text, to: chat)
+                // What was typed meanwhile stays.
+                if failed == nil, draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+            }
             sending = false
-            if let failed {
-                problem = failed.description
-            } else {
-                draft = ""
-                files = []
-            }
+            if let failed { problem = failed.description }
             await load(earlier: false)
         }
     }

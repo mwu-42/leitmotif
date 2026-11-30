@@ -47,6 +47,7 @@ final class Synthetic {
             CREATE INDEX message_idx_date ON message(date);
             CREATE INDEX message_idx_is_read ON message(is_read, is_from_me, is_finished);
             CREATE INDEX chat_message_join_idx_message_date_id_chat_id ON chat_message_join(chat_id, message_date, message_id);
+            CREATE INDEX chat_message_join_idx_message_id_only ON chat_message_join(message_id);
             """)
     }
 

@@ -33,6 +33,12 @@ final class Library: ObservableObject, WebBackend {
     private var signature: [Int64]?
     private var reading = false
     private var readAgain = false
+    private var readAgainForced = false
+    /// Each chat's newest messages as last read, and when the whole database was last read for them.
+    private var newest: Newest?
+    private var wholeRead = Date.distantPast
+    /// What the snapshot file was last written as (nil: not yet, or the write failed).
+    private var written: Snapshot?
     private static let log = Logger(subsystem: "local.leitmotif", category: "library")
 
     init(storeURL: URL = Paths.store, snapshotURL: URL = Paths.snapshot, chatDB: URL = Paths.chatDB, runner: ScriptRunner,
@@ -44,7 +50,9 @@ final class Library: ObservableObject, WebBackend {
         self.reader = MessagesReader(url: chatDB, salt: store.salt)
         self.runner = runner
         self.outgoing = outgoing
-        self.snapshot = Snapshot.read(snapshotURL) ?? Snapshot(updated: 0, readable: false, boards: [])
+        let kept = Snapshot.read(snapshotURL)
+        self.snapshot = kept ?? Snapshot(updated: 0, readable: false, boards: [])
+        self.written = kept
         if !FileManager.default.fileExists(atPath: storeURL.path) { save() }
     }
 
@@ -52,37 +60,51 @@ final class Library: ObservableObject, WebBackend {
 
     func chat(_ id: String) -> Chat? { byID[id] }
 
+    /// New messages on the boards, each chat counted once (a chat can be on several boards).
+    var unreadOnBoards: Int { Set(store.boards.flatMap(\.chats)).compactMap { byID[$0]?.unread }.reduce(0, +) }
+
     // MARK: Reading
 
-    /// Reads Messages again if it's changed (or `force`), off the main thread; one read at a time.
+    /// Reads Messages again if it's changed (or `force`), off the main thread; one read at a time. When it
+    /// can't be read for want of permission, it's tried each time (a failed open costs nothing); when it
+    /// read wrongly, only once it's changed.
     func refresh(force: Bool = false) {
         let now = MessagesReader.signature(of: reader.url)
-        guard force || now == nil || now != signature || state != .readable else { return }
+        guard force || now == nil || now != signature || state == .unknown || state == .notPermitted else { return }
         if reading {
             readAgain = true
+            readAgainForced = readAgainForced || force
             return
         }
         reading = true
-        let reader = self.reader, names = self.names
+        let (reader, names, since) = (self.reader, self.names, sinceForRead())
         Task.detached(priority: .utility) {
-            let result = Result { () throws(ReadError) -> [Chat] in try reader.chats(names: names) }
-            await MainActor.run { self.take(result, signature: now) }
+            let result = Result { () throws(ReadError) -> (chats: [Chat], newest: Newest) in try reader.chats(names: names, since: since) }
+            await MainActor.run { self.take(result, signature: now, whole: since == nil) }
         }
     }
 
-    /// Reads Messages now, and waits for it (for tests and the command line).
-    func reload() async {
-        let reader = self.reader, names = self.names
-        let result = await Task.detached { Result { () throws(ReadError) -> [Chat] in try reader.chats(names: names) } }.value
+    /// Reads Messages now, and waits for it (for tests and the command line). `whole` looks at every
+    /// message again for each chat's newest.
+    func reload(whole: Bool = false) async {
+        let (reader, names) = (self.reader, self.names)
+        let since = whole ? nil : sinceForRead()
+        let now = MessagesReader.signature(of: reader.url)
+        let result = await Task.detached { Result { () throws(ReadError) -> (chats: [Chat], newest: Newest) in try reader.chats(names: names, since: since) } }.value
         reading = true
-        take(result, signature: MessagesReader.signature(of: reader.url))
+        take(result, signature: now, whole: since == nil)
     }
 
-    private func take(_ result: Result<[Chat], ReadError>, signature: [Int64]?) {
+    /// Only messages since the last read, but all of them every ten minutes (for messages deleted since).
+    private func sinceForRead() -> Newest? { Date().timeIntervalSince(wholeRead) < 600 ? newest : nil }
+
+    private func take(_ result: Result<(chats: [Chat], newest: Newest), ReadError>, signature: [Int64]?, whole: Bool) {
         reading = false
         switch result {
-        case let .success(found):
+        case let .success((found, newest)):
             self.signature = signature
+            self.newest = newest
+            if whole { wholeRead = Date() }
             if state != .readable { Self.log.notice("Messages read: \(found.count, privacy: .public) chats") }
             state = .readable
             if found != chats {
@@ -94,7 +116,9 @@ final class Library: ObservableObject, WebBackend {
             let next: ReadState
             switch error {
             case .notPermitted: next = .notPermitted
-            case let .unexpected(why): next = .unexpected(why)
+            case let .unexpected(why):
+                next = .unexpected(why)
+                self.signature = signature
             }
             if next != state {
                 if case let .unexpected(why) = next { Self.log.error("Couldn't read Messages: \(why, privacy: .public)") }
@@ -104,18 +128,23 @@ final class Library: ObservableObject, WebBackend {
         }
         writeSnapshot()
         if readAgain {
+            let forced = readAgainForced
             readAgain = false
-            refresh(force: true)
+            readAgainForced = false
+            refresh(force: forced)
         }
     }
 
     private func writeSnapshot() {
         let made = Snapshot.make(boards: store.boards, chats: byID, readable: readable, now: Date())
-        guard !made.sameContents(as: snapshot) || !FileManager.default.fileExists(atPath: snapshotURL.path) else { return }
-        snapshot = made
+        if !made.sameContents(as: snapshot) { snapshot = made }
+        // Written when it differs from what's on disk, and tried again next time if writing failed.
+        if let written, written.sameContents(as: made), FileManager.default.fileExists(atPath: snapshotURL.path) { return }
         do {
-            try made.write(to: snapshotURL)
+            try snapshot.write(to: snapshotURL)
+            written = snapshot
         } catch {
+            written = nil
             Self.log.error("Couldn't write the boards' snapshot: \(error.localizedDescription, privacy: .public)")
         }
     }
@@ -175,6 +204,17 @@ final class Library: ObservableObject, WebBackend {
             store.boards[i].chats.removeAll { $0 == chat }
             let place = index.map { max(0, min($0, store.boards[i].chats.count)) } ?? store.boards[i].chats.count
             store.boards[i].chats.insert(chat, at: place)
+        }
+    }
+
+    /// Moves `chat` from one board to another in one change (so Oyl never sees it on both).
+    func move(chat: String, from: String, to: String) {
+        guard from != to else { return }
+        change { store in
+            guard let target = store.boards.firstIndex(where: { $0.id == to }) else { return }
+            if let source = store.boards.firstIndex(where: { $0.id == from }) { store.boards[source].chats.removeAll { $0 == chat } }
+            store.boards[target].chats.removeAll { $0 == chat }
+            store.boards[target].chats.append(chat)
         }
     }
 
@@ -244,7 +284,7 @@ final class Library: ObservableObject, WebBackend {
         let outgoing = self.outgoing
         let staged = await Task.detached { try? Sender.stage(data, named: name, in: outgoing) }.value
         guard let staged else { return SendError("Couldn't put the file where Messages can send it from") }
-        return await send(fileAt: staged, to: chat)
+        return await sendStaged(staged, to: chat)
     }
 
     /// A file from this Mac, copied first to where Messages sends from.
@@ -255,14 +295,22 @@ final class Library: ObservableObject, WebBackend {
             return try? Sender.stage(data, named: url.lastPathComponent, in: outgoing)
         }.value
         guard let staged else { return SendError("Couldn't read that file") }
-        return await send(fileAt: staged, to: chat)
+        return await sendStaged(staged, to: chat)
+    }
+
+    /// A staged file sent; its copy taken away again when it surely didn't go (kept otherwise: Messages
+    /// sends from it, and may still be).
+    private func sendStaged(_ staged: URL, to chat: Chat) async -> SendError? {
+        let error = await send(fileAt: staged, to: chat)
+        if let error, error.isDefinite { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
+        return error
     }
 
     // MARK: The PC page
 
     func boardChat(_ id: String) -> Chat? { isOnABoard(id) ? byID[id] : nil }
 
-    func messages(of chat: Chat, before: Int64?) async -> (messages: [MessageItem], more: Bool)? {
+    func messages(of chat: Chat, before: String?) async -> (messages: [MessageItem], more: Bool, cursor: String?)? {
         let reader = self.reader, names = self.names
         return await Task.detached { try? reader.messages(of: chat, before: before, names: names) }.value
     }
@@ -270,14 +318,14 @@ final class Library: ObservableObject, WebBackend {
     /// Converts a voice message for the browser (the app sets this: it runs `afconvert`).
     var audioConverter: (@Sendable (URL) -> Data?)?
 
-    func attachment(_ id: Int64) async -> WebResponse {
+    func attachment(_ id: Int64, range: String?) async -> WebResponse {
         let reader = self.reader
         let allowed = Set(store.boards.flatMap(\.chats).compactMap { byID[$0] }.flatMap(\.rowids))
         let convert = audioConverter
         return await Task.detached { () -> WebResponse in
             guard let file = try? reader.attachment(id) else { return .text(404, "No such attachment") }
             guard !file.chats.isDisjoint(with: allowed) else { return .text(404, "No such attachment") }
-            return Attachments.response(for: file, audio: convert)
+            return Attachments.response(for: file, range: range, audio: convert)
         }.value
     }
 }

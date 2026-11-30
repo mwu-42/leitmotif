@@ -32,6 +32,17 @@ struct Board: Codable, Equatable, Identifiable, Sendable {
     var name: String
     /// Chat ids (`Chat.id`), in the order shown.
     var chats: [String]
+
+    init(id: String, name: String, chats: [String]) {
+        (self.id, self.name, self.chats) = (id, name, chats)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Board"
+        chats = try c.decodeIfPresent([String].self, forKey: .chats) ?? []
+    }
 }
 
 /// A browser paired with the PC page, known by its key's hash (the key's only in the browser).
@@ -51,6 +62,20 @@ struct StoreFile: Codable, Equatable, Sendable {
     var web = false
     var panel = true
     var browsers: [Browser] = []
+
+    init(salt: String) { self.salt = salt }
+
+    // Read tolerantly: a field this version doesn't have yet (or a later one added) takes its default,
+    // so a new field never sets the boards aside, or changes the salt and with it every chat's id.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        salt = try c.decode(String.self, forKey: .salt)
+        leitmotif = try c.decodeIfPresent(Int.self, forKey: .leitmotif) ?? 1
+        boards = try c.decodeIfPresent([Board].self, forKey: .boards) ?? []
+        web = try c.decodeIfPresent(Bool.self, forKey: .web) ?? false
+        panel = try c.decodeIfPresent(Bool.self, forKey: .panel) ?? true
+        browsers = (try? c.decodeIfPresent([Browser].self, forKey: .browsers)) ?? []
+    }
 
     static func fresh() -> StoreFile { StoreFile(salt: Ids.random(16)) }
 

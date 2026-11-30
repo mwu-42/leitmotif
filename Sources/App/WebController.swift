@@ -36,8 +36,8 @@ final class WebController: ObservableObject {
             guard let self else { return }
             self.library.keep(browsers: browsers)
             self.browsers = browsers
-            self.pairing = self.access.pairing
         }
+        access.pairingChanged = { [weak self] pairing in self?.pairing = pairing }
     }
 
     var isOn: Bool {
@@ -83,8 +83,8 @@ final class WebController: ObservableObject {
             let name = Tailnet.dnsName()
             await MainActor.run { self.named(name, for: found) }
         }
-        let access = self.access, library = self.library
-        let server = WebServer(only: .ipv4(host), bodyLimit: WebAccess.bodyLimit, timeout: 120, respond: { request in
+        let access = self.access, library = self.library, gate = access.gate
+        let server = WebServer(only: .ipv4(host), bodyLimit: WebAccess.bodyLimit, timeout: 300, admit: { gate.admit($0) }, respond: { request in
             await access.handle(request, backend: library)
         }, status: { [weak self] status in
             guard let self else { return }
@@ -123,14 +123,10 @@ final class WebController: ObservableObject {
 
     /// A new code to pair a browser with, shown for five minutes.
     func pair() {
-        pairing = access.startPairing()
+        access.startPairing()
         ending?.invalidate()
         ending = Timer.scheduledTimer(withTimeInterval: Pairing.lasts, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if self.access.pairing?.paired == nil { self.access.stopPairing() }
-                self.pairing = nil
-            }
+            MainActor.assumeIsolated { self?.access.stopPairing() }
         }
     }
 

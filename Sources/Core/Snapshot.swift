@@ -93,7 +93,9 @@ func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).round
 /// tall as the window (at most 720), within its screen. Nil when there's no room at all.
 enum Beside {
     static func place(width: CGFloat, gap: CGFloat, beside window: CGRect, screens: [CGRect]) -> CGRect? {
-        guard let screen = screens.first(where: { $0.intersects(window) }) ?? screens.first else { return nil }
+        // The screen holding most of the window.
+        let area = { (screen: CGRect) -> CGFloat in let both = screen.intersection(window); return both.isNull ? 0 : both.width * both.height }
+        guard let screen = screens.filter({ area($0) > 0 }).max(by: { area($0) < area($1) }) ?? screens.first else { return nil }
         let top = min(window.maxY, screen.maxY), bottom = max(window.minY, screen.minY)
         let height = min(top - bottom, 720)
         guard height >= 120 else { return nil }

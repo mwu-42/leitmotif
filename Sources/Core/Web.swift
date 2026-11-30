@@ -37,8 +37,8 @@ struct WebRequest: Equatable, Sendable {
 
     enum Parsed: Equatable {
         case incomplete, bad, tooLarge
-        /// The head's read and says how long the body is, but the body's still coming.
-        case waiting(Int)
+        /// The head's read (here, without its body), but the body's still coming.
+        case waiting(WebRequest)
         case complete(WebRequest)
     }
 
@@ -59,8 +59,10 @@ struct WebRequest: Equatable, Sendable {
         if let mark = target.firstIndex(of: "?") {
             request.path = String(target[..<mark])
             for pair in target[target.index(after: mark)...].split(separator: "&") {
-                let parts = pair.split(separator: "=", maxSplits: 1).map { String($0).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? "" }
-                request.query[parts[0]] = parts.count > 1 ? parts[1] : ""
+                let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                    .map { String($0).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? "" }
+                guard let key = parts.first, !key.isEmpty else { continue }
+                request.query[key] = parts.count > 1 ? parts[1] : ""
             }
         }
         for line in lines {
@@ -73,7 +75,7 @@ struct WebRequest: Equatable, Sendable {
         guard length >= 0 else { return .bad }
         guard length <= bodyLimit else { return .tooLarge }
         let bodyStart = split.upperBound
-        guard data.endIndex - bodyStart >= length else { return .waiting(bodyStart - data.startIndex + length) }
+        guard data.endIndex - bodyStart >= length else { return .waiting(request) }
         request.body = Data(data[bodyStart..<bodyStart + length])
         return .complete(request)
     }
@@ -94,12 +96,16 @@ struct WebResponse: Equatable, Sendable {
         return WebResponse(status: status, type: "application/json", body: (try? encoder.encode(value)) ?? Data("{}".utf8))
     }
 
-    private static let reasons = [200: "OK", 204: "No Content", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+    private static let reasons = [200: "OK", 204: "No Content", 206: "Partial Content", 416: "Range Not Satisfiable", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
                                   404: "Not Found", 405: "Method Not Allowed", 413: "Content Too Large", 421: "Misdirected Request",
                                   429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable"]
 
-    /// As it's sent: kept off other pages (framed, or read by their scripts) and out of caches.
-    var serialized: Data {
+    /// As it's sent.
+    var serialized: Data { head + body }
+
+    /// Its status line and headers: kept off other pages (framed, or read by their scripts) and out of
+    /// caches (unless it says otherwise).
+    var head: Data {
         var head = "HTTP/1.1 \(status) \(Self.reasons[status] ?? "Status")\r\n"
         var all = ["Content-Type": type, "Content-Length": String(body.count), "Connection": "close", "Cache-Control": "no-store",
                    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"]
@@ -109,7 +115,7 @@ struct WebResponse: Equatable, Sendable {
         }
         all.merge(headers) { $1 }
         for (name, value) in all.sorted(by: { $0.key < $1.key }) { head += "\(name): \(value)\r\n" }
-        return Data((head + "\r\n").utf8) + body
+        return Data((head + "\r\n").utf8)
     }
 }
 
@@ -174,7 +180,8 @@ enum Tailnet {
 }
 
 /// The server: plain HTTP (the tailnet's tunnel is encrypted), one request a connection, listening
-/// on one address only. Each request's answered on the main actor by `respond`.
+/// on one address only. A request's head is shown to `admit` before its body's read (so a body from
+/// someone unpaired is never taken in), and each request's answered on the main actor by `respond`.
 final class WebServer: @unchecked Sendable {
     enum Status: Equatable, Sendable {
         case starting, listening(UInt16), failed(String)
@@ -183,19 +190,29 @@ final class WebServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "leitmotif web server")
     private var listener: NWListener?
     private var open = 0
+    private var from: [String: Int] = [:]
     private let only: NWEndpoint.Host
     private let bodyLimit: Int
     private let patience: TimeInterval
+    private let admit: @Sendable (WebRequest) -> WebResponse?
     private let respond: @MainActor (WebRequest) async -> WebResponse
     private let status: @MainActor (Status) -> Void
 
     static let mostOpen = 16
+    /// From any one address: so one device can't take every place.
+    static let mostFromOne = 6
+    /// How long a connection has to send its request's head.
+    static let headTime: TimeInterval = 15
+    /// How long an answer may take (a send has its own, shorter, limits).
+    static let answerTime: TimeInterval = 600
 
-    init(only: NWEndpoint.Host, bodyLimit: Int, timeout: TimeInterval,
+    /// `timeout` is how long a whole request (an upload, say) may take to come in.
+    init(only: NWEndpoint.Host, bodyLimit: Int, timeout: TimeInterval, admit: @escaping @Sendable (WebRequest) -> WebResponse? = { _ in nil },
          respond: @escaping @MainActor (WebRequest) async -> WebResponse, status: @escaping @MainActor (Status) -> Void) {
         self.only = only
         self.bodyLimit = bodyLimit
         self.patience = timeout
+        self.admit = admit
         self.respond = respond
         self.status = status
     }
@@ -232,6 +249,8 @@ final class WebServer: @unchecked Sendable {
                 listener.cancel()
                 self.listener = nil
                 self.report(.failed(error.localizedDescription))
+            case let .waiting(error):
+                self.report(.failed(error.localizedDescription))
             default:
                 break
             }
@@ -240,36 +259,63 @@ final class WebServer: @unchecked Sendable {
         listener.start(queue: queue)
     }
 
-    /// What's come in on a connection so far (a class, so a big upload isn't copied each time).
+    /// A connection's request so far, and how far it's got (a class, so a big upload isn't copied
+    /// each time; touched on the server's queue only).
     private final class Received {
         var data = Data()
+        var admitted = false
+        var complete = false
+    }
+
+    private static func source(_ endpoint: NWEndpoint) -> String {
+        if case let .hostPort(host, _) = endpoint { return "\(host)" }
+        return "?"
     }
 
     private func serve(_ connection: NWConnection) {
-        guard open < Self.mostOpen else { return connection.cancel() }
+        let source = Self.source(connection.endpoint)
+        guard open < Self.mostOpen, from[source, default: 0] < Self.mostFromOne else { return connection.cancel() }
         open += 1
+        from[source, default: 0] += 1
+        let received = Received()
         connection.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
             switch state {
             case .ready:
                 guard Tailnet.isAllowed(connection.endpoint) else { return connection.cancel() }
-                self?.receive(connection, Received())
+                self.receive(connection, received)
             case .failed:
                 connection.cancel()
             case .cancelled:
-                self?.open -= 1
+                self.open -= 1
+                self.from[source, default: 1] -= 1
+                if self.from[source] == 0 { self.from[source] = nil }
             default:
                 break
             }
         }
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + patience) { connection.cancel() }
+        // The head soon; the whole request in time; and an answer, however long, not for ever.
+        queue.asyncAfter(deadline: .now() + Self.headTime) { if !received.admitted { connection.cancel() } }
+        queue.asyncAfter(deadline: .now() + patience) { if !received.complete { connection.cancel() } }
+        queue.asyncAfter(deadline: .now() + patience + Self.answerTime) { connection.cancel() }
     }
 
     private func receive(_ connection: NWConnection, _ received: Received) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data { received.data.append(data) }
-            switch WebRequest.parse(received.data, bodyLimit: self.bodyLimit) {
+            let parsed = WebRequest.parse(received.data, bodyLimit: self.bodyLimit)
+            switch parsed {
+            case let .waiting(head), let .complete(head):
+                if !received.admitted {
+                    received.admitted = true
+                    if let refused = self.admit(head) { return self.send(refused, on: connection) }
+                }
+            default:
+                break
+            }
+            switch parsed {
             case .incomplete, .waiting:
                 if isComplete || error != nil { connection.cancel() } else { self.receive(connection, received) }
             case .bad:
@@ -277,6 +323,7 @@ final class WebServer: @unchecked Sendable {
             case .tooLarge:
                 self.send(.text(413, "Too large"), on: connection)
             case let .complete(request):
+                received.complete = true
                 received.data = Data()
                 Task { @MainActor in
                     let response = await self.respond(request)
@@ -287,6 +334,7 @@ final class WebServer: @unchecked Sendable {
     }
 
     private func send(_ response: WebResponse, on connection: NWConnection) {
-        connection.send(content: response.serialized, completion: .contentProcessed { _ in connection.cancel() })
+        connection.send(content: response.head, completion: .idempotent)
+        connection.send(content: response.body, completion: .contentProcessed { _ in connection.cancel() })
     }
 }

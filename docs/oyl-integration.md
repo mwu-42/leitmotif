@@ -107,13 +107,15 @@ held timer), so this is new UI. Make it small and quiet, and only when something
   at most three (then "+2").
 - **What:** the board's name, short (cut to ~10 characters), and its count. The count shows when it's 1 or
   more; nothing for a board with none.
-- **Oyl's look:** `.notchPill(theme.tint(color), text: .black)` with the name and count in
-  `.notchFont(size: 10, weight: .semibold, digits: true)`, the color the owner's accent or a soft blue
+- **Oyl's look:** `.notchPill(color, text: .black)` with the name and count in
+  `.notchFont(size: 10, weight: .semibold, digits: true)`, the color a soft blue
   (`Color(red: 0.36, green: 0.62, blue: 1)`). Match `DeskAtWork`'s count (`.system(size: 10, weight:
   .semibold, design: .rounded)`).
-- **Midnight Oyl:** the same pill through `.notchPill` (it draws an outlined capsule in the paled tint), the
-  name in `Midnight.italic(11)`, and a `Sparkle` (as `AttentionBadge` draws in Midnight) before it instead
-  of a dot. Use `theme.tint(…)` for every color so both looks stay in their palettes.
+- **Midnight Oyl:** the same `.notchPill(color, …)` with the same, raw, color: `notchPill` applies the look's
+  tint itself (an outlined capsule in the paled tint), so don't pass it `theme.tint(color)` (that pales it
+  twice, nearly to white). The name in `Midnight.italic(11)`, and a `Sparkle` (as `AttentionBadge` draws in
+  Midnight) before it instead of a dot. Use `theme.tint(…)` only for colors drawn outside `notchPill`, such as
+  the Sparkle's fill.
 - **Hover help:** "School: 3 new (Alex Example 2, Study group 1)". Names appear only in the help, which is on
   screen, never in a log.
 - **Clicking a mark** opens leitmotif (`NSWorkspace.shared.open` on its app): that's the owner's own click,
@@ -128,10 +130,14 @@ held timer), so this is new UI. Make it small and quiet, and only when something
   step through the boards (and "none"), stored in UserDefaults by board **id**. A second row picks the voice
   from `ChimeVoice.all()`, played on each step, as the agents' rows do. Off to begin (put the feature for the
   sound in `offToBegin`, as `agentSounds` is).
-- **When to ring:** when the chosen board's `incoming` is newer than the one Oyl last saw **and** the board's
-  `unread` is more than 0 (so a message already read on the phone doesn't ring).
-  - On first sight (Oyl starting, the setting just turned on, leitmotif just appearing), remember `incoming`
-    and don't ring.
+- **When to ring:** compare **chat by chat**, never the board's totals. Keep, for each chat id on the chosen
+  board, the `incoming` Oyl last saw. Ring when one of those chats' `incoming` is newer than its own last-seen
+  value **and that chat's** `unread` is more than 0 (so a message already read on the phone doesn't ring, and
+  another chat's old unread message doesn't make a new one ring). Then remember the new values.
+  - **First sight, no ring, just remember:** Oyl starting, the setting just turned on, leitmotif just appearing,
+    a different board chosen, a chat id Oyl hasn't seen on that board before (one just added or moved there:
+    its message isn't new), a chat whose `incoming` was absent, and `readable` just turning true (Full Disk
+    Access just granted: yesterday's messages aren't news).
   - Not while Messages (`com.apple.MobileSMS`) or leitmotif (`local.leitmotif`) is in front, unless the lid is
     shut, as `AgentChimes.isInFront` gates agents' chimes.
   - Never while Oyl is off, at most once every 1.5 s (`AgentChimes.apart`), and call `aboutToSound()` (the
@@ -157,7 +163,7 @@ held timer), so this is new UI. Make it small and quiet, and only when something
 
 - **A scratch snapshot:** make a folder, write a `boards.json` into it by hand (the example above is a good
   start; change `incoming` and `unread` to make it ring), and point Oyl at it with `LEITMOTIF_HOME`.
-  `LEITMOTIF_HOME=/tmp/l leitmotif boards --json` prints it back, through leitmotif's own reader.
+  `LEITMOTIF_HOME=/tmp/l leitmotif boards --json` prints the file back as it is.
 - **Watching:** rewrite the file atomically (`mv` a new one into place) and check Oyl's model sees the
   change, with a harness like the one toyl's integration used (compile the files you touch with a small
   `@main`, as `Tests/run.sh` does).

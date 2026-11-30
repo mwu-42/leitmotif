@@ -16,8 +16,9 @@ protocol ScriptRunner: Sendable {
 final class DryRun: ScriptRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var ran: [SendPlan] = []
-    /// Fail the first `failing` plans (to try the fallback).
+    /// Fail the first `failing` plans (to try the fallback), as `failure` says.
     var failing = 0
+    var failure = SendError("dry run: told it couldn't find the chat", kind: .notFound)
 
     var plans: [SendPlan] { lock.withLock { ran } }
 
@@ -26,7 +27,7 @@ final class DryRun: ScriptRunner, @unchecked Sendable {
             ran.append(plan)
             if failing > 0 {
                 failing -= 1
-                throw SendError("dry run: told to fail")
+                throw failure
             }
             return ""
         }
@@ -34,8 +35,28 @@ final class DryRun: ScriptRunner, @unchecked Sendable {
 }
 
 struct SendError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// What went wrong, as far as anyone can tell: only `notFound` is sure the message didn't go, so only
+    /// it lets the next plan be tried (anything else could send it twice).
+    enum Kind: Equatable, Sendable {
+        /// Messages has no such chat (-1728): nothing was sent.
+        case notFound
+        /// leitmotif may not control Messages (-1743): nothing was sent.
+        case notAllowed
+        /// It timed out or was stopped: it may have gone.
+        case uncertain
+        /// Anything else.
+        case failed
+    }
+
     var description: String
-    init(_ description: String) { self.description = description }
+    var kind: Kind = .failed
+    init(_ description: String, kind: Kind = .failed) {
+        self.description = description
+        self.kind = kind
+    }
+
+    /// Sure the message didn't go (so its staged file can go too).
+    var isDefinite: Bool { kind == .notFound || kind == .notAllowed }
 }
 
 /// Sending through Messages itself, by AppleScript (as BlueBubbles does without its Private API): to the
@@ -108,9 +129,12 @@ enum Sender {
         return plans
     }
 
-    /// Tries each plan in turn until one works. Nil when sent; else why not (the last plan's words).
+    /// Tries each plan in turn until one works, going on to the next only when Messages said it has no
+    /// such chat (anything else, a timeout above all, may have sent it already). Nil when sent; else why not.
     static func send(_ plans: [SendPlan], with runner: ScriptRunner) async -> SendError? {
-        guard !plans.isEmpty else { return SendError("leitmotif doesn't know how to reach this chat") }
+        guard !plans.isEmpty else { return SendError("leitmotif doesn't know how to reach this chat", kind: .notFound) }
+        // A NUL can't be passed to a program (and means nothing in a message).
+        let plans = plans.map { SendPlan(script: $0.script, arguments: $0.arguments.map { $0.replacingOccurrences(of: "\0", with: "") }) }
         var last = SendError("not sent")
         for plan in plans {
             do {
@@ -121,6 +145,7 @@ enum Sender {
             } catch {
                 last = SendError(error.localizedDescription)
             }
+            if last.kind != .notFound { return last }
         }
         return last
     }

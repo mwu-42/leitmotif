@@ -12,7 +12,8 @@ enum WebPicture {
         let access = WebAccess(browsers: [])
         access.hosts = ["127.0.0.1"]
         var port: UInt16?
-        let server = WebServer(only: .ipv4(.loopback), bodyLimit: WebAccess.bodyLimit, timeout: 30, respond: { request in
+        let gate = access.gate
+        let server = WebServer(only: .ipv4(.loopback), bodyLimit: WebAccess.bodyLimit, timeout: 30, admit: { gate.admit($0) }, respond: { request in
             await access.handle(request, backend: library)
         }, status: { status in
             if case let .listening(at) = status { port = at }

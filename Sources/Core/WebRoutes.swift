@@ -7,9 +7,10 @@ protocol WebBackend: AnyObject {
     var snapshot: Snapshot { get }
     /// A chat on one of the boards.
     func boardChat(_ id: String) -> Chat?
-    func messages(of chat: Chat, before: Int64?) async -> (messages: [MessageItem], more: Bool)?
-    /// An attachment's file, if it was sent in one of the boards' chats.
-    func attachment(_ id: Int64) async -> WebResponse
+    /// A chat's messages, before the cursor a page gave (nil: the newest).
+    func messages(of chat: Chat, before: String?) async -> (messages: [MessageItem], more: Bool, cursor: String?)?
+    /// An attachment's file (or the part of it `range` asks for), if it was sent in one of the boards' chats.
+    func attachment(_ id: Int64, range: String?) async -> WebResponse
     func send(text: String, to chat: Chat) async -> SendError?
     func send(file: Data, named: String, to chat: Chat) async -> SendError?
 }
@@ -30,20 +31,31 @@ struct Pairing: Equatable, Sendable {
 /// for five minutes (five tries), and keeps a long key as a cookie; the Mac keeps only its hash.
 @MainActor
 final class WebAccess {
-    static let cookie = "leitmotif"
+    nonisolated static let cookie = "leitmotif"
     /// The most a request's body can be: an attachment sent from the PC.
-    static let bodyLimit = 100 << 20
+    nonisolated static let bodyLimit = 100 << 20
 
-    private(set) var pairing: Pairing?
-    private(set) var browsers: [Browser]
-    /// The names a request may be sent to (the Mac's tailnet address and name, with and without the
-    /// port), so a page elsewhere can't reach this one by a name of its own (DNS rebinding).
-    var hosts: Set<String> = []
+    private(set) var pairing: Pairing? {
+        didSet { if pairing != oldValue { pairingChanged(pairing) } }
+    }
+    private(set) var browsers: [Browser] {
+        didSet { gate.set(hosts: hosts, keys: Set(browsers.map(\.hash))) }
+    }
+    /// The names a request may be sent to (the Mac's tailnet address and name), so a page elsewhere
+    /// can't reach this one by a name of its own (DNS rebinding).
+    var hosts: Set<String> = [] {
+        didSet { gate.set(hosts: hosts, keys: Set(browsers.map(\.hash))) }
+    }
     /// Told when the paired browsers change, to keep them.
     var changed: ([Browser]) -> Void = { _ in }
+    /// Told when the pairing changes: a code made, tried wrongly, used, or stopped.
+    var pairingChanged: (Pairing?) -> Void = { _ in }
+    /// The hosts and keys, for judging a request's head on the server's own queue.
+    nonisolated let gate = Gate()
 
     init(browsers: [Browser]) {
         self.browsers = browsers
+        gate.set(hosts: hosts, keys: Set(browsers.map(\.hash)))
     }
 
     /// A new code, shown for five minutes.
@@ -62,6 +74,30 @@ final class WebAccess {
         changed(browsers)
     }
 
+    /// What may be sent here, as the server's queue sees it (kept in step with `hosts` and `browsers`).
+    final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hosts: Set<String> = []
+        private var keys: Set<String> = []
+
+        func set(hosts: Set<String>, keys: Set<String>) { lock.withLock { (self.hosts, self.keys) = (hosts, keys) } }
+
+        /// A request's head judged before its body is read: to another name, turned away; a body bigger
+        /// than a few kilobytes, only a paired browser's file to send. Nil to read on.
+        func admit(_ head: WebRequest) -> WebResponse? {
+            let (hosts, keys) = lock.withLock { (self.hosts, self.keys) }
+            guard let host = head.host, hosts.contains(host) else { return .text(421, "Not here") }
+            let length = head.headers["content-length"].flatMap { Int($0) } ?? 0
+            guard length > WebAccess.smallBody else { return nil }
+            guard head.method == "POST", head.path == "/api/send-file" else { return .text(413, "Too large") }
+            guard let key = head.cookie(WebAccess.cookie), keys.contains(Ids.sha256(key)) else { return .json(["error": "unpaired"], status: 401) }
+            return nil
+        }
+    }
+
+    /// The most a request other than a paired browser's file may carry.
+    nonisolated static let smallBody = 64 << 10
+
     func handle(_ request: WebRequest, backend: WebBackend, at now: Date = Date()) async -> WebResponse {
         guard let host = request.host, hosts.contains(host) else { return .text(421, "Not here") }
         let post = request.method == "POST"
@@ -75,7 +111,11 @@ final class WebAccess {
         case ("POST", "/api/pair"):
             let code = (try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?["code"] as? String
             guard let key = pair(code: code, from: request.headers["user-agent"], at: now) else {
-                return .json(["error": pairing == nil ? "Nothing's being paired: choose Pair a browser on the Mac first" : "That's not the code"], status: 403)
+                let why: String
+                if let pairing, pairing.paired == nil, pairing.tries < Pairing.mostTries, now < pairing.until { why = "That's not the code" }
+                else if pairing == nil { why = "Nothing's being paired: choose Pair a browser on the Mac first" }
+                else { why = "That code's used up: make a new one on the Mac" }
+                return .json(["error": why], status: 403)
             }
             var response = WebResponse.json(["paired": true])
             response.headers["Set-Cookie"] = "\(Self.cookie)=\(key); Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict"
@@ -90,13 +130,12 @@ final class WebAccess {
             return .json(backend.snapshot)
         case ("GET", "/api/messages"):
             guard let chat = request.query["chat"].flatMap(backend.boardChat) else { return .json(["error": "No such chat on your boards"], status: 404) }
-            let before = request.query["before"].flatMap { Int64($0) }
-            guard let page = await backend.messages(of: chat, before: before) else { return .json(["error": "Can't read Messages"], status: 503) }
-            struct Page: Encodable { let messages: [MessageItem]; let more: Bool }
-            return .json(Page(messages: page.messages, more: page.more))
+            guard let page = await backend.messages(of: chat, before: request.query["before"]) else { return .json(["error": "Can't read Messages"], status: 503) }
+            struct Page: Encodable { let messages: [MessageItem]; let more: Bool; let cursor: String? }
+            return .json(Page(messages: page.messages, more: page.more, cursor: page.cursor))
         case ("GET", "/api/attachment"):
             guard let id = request.query["id"].flatMap({ Int64($0) }) else { return .text(400, "Which attachment?") }
-            return await backend.attachment(id)
+            return await backend.attachment(id, range: request.headers["range"])
         case ("POST", "/api/send"):
             guard let chat = request.query["chat"].flatMap(backend.boardChat) else { return .json(["error": "No such chat on your boards"], status: 404) }
             let text = ((try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?["text"] as? String)?
@@ -138,10 +177,10 @@ final class WebAccess {
         }
         let key = Ids.random(32)
         let name = Self.browserName(agent)
-        browsers.append(Browser(hash: Ids.sha256(key), name: name, paired: now, seen: now))
-        changed(browsers)
         pairing.paired = name
         self.pairing = pairing
+        browsers.append(Browser(hash: Ids.sha256(key), name: name, paired: now, seen: now))
+        changed(browsers)
         return key
     }
 

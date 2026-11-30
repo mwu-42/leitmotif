@@ -100,6 +100,21 @@ struct AttachmentFile: Equatable, Sendable {
     var mime: String?
     var uti: String?
     var chats: Set<Int64>
+    /// Wholly downloaded (Messages' transfer state 5), so it won't change.
+    var complete = true
+}
+
+/// Each chat row's newest message and newest from someone else (Messages' times), and the newest message
+/// row looked at: so the next read need only look at messages since (a whole read is still made now and
+/// then, for messages deleted since).
+struct Newest: Equatable, Sendable {
+    struct Times: Equatable, Sendable {
+        var changed: Int64?
+        var incoming: Int64?
+    }
+
+    var row: Int64 = 0
+    var chats: [Int64: Times] = [:]
 }
 
 /// Reads Messages' database (`chat.db`). Every call opens it read-only, reads, and closes it.
@@ -112,11 +127,15 @@ struct MessagesReader: Sendable {
     static let plain = "m.item_type = 0 AND IFNULL(m.associated_message_type, 0) = 0"
 
     /// Every chat, Messages' rows for the same person (or group) as one, the most recently active first.
-    func chats(names: Names) throws(ReadError) -> [Chat] {
+    func chats(names: Names) throws(ReadError) -> [Chat] { try chats(names: names, since: nil).chats }
+
+    /// The same, looking only at messages since `since` (and a few before it, in case a message's chat
+    /// came in a moment after it) for each chat's newest; all of them when it's nil.
+    func chats(names: Names, since: Newest?) throws(ReadError) -> (chats: [Chat], newest: Newest) {
         let db = try Database(url)
         struct RowChat {
             var rowid: Int64, guid: String, identifier: String, displayName: String?, isGroup: Bool
-            var handles: [String] = [], unread = 0, changed: Int64?, incoming: Int64?
+            var handles: [String] = [], unread = 0
         }
         var rows: [Int64: RowChat] = [:]
         try db.rows("SELECT ROWID, guid, chat_identifier, display_name, style FROM chat WHERE IFNULL(is_archived, 0) = 0") { row in
@@ -128,14 +147,22 @@ struct MessagesReader: Sendable {
             guard let handle = row.text(1) else { return }
             rows[row.int(0)]?.handles.append(handle)
         }
+        var newest = since ?? Newest()
+        var top: Int64 = 0
+        try db.rows("SELECT IFNULL(MAX(ROWID), 0) FROM message") { top = $0.int(0) }
+        // Walked from the messages since (by their rows, which are in order), each looked up in its chat.
+        let from = since.map { max(0, $0.row - 50) } ?? 0
         try db.rows("""
             SELECT cmj.chat_id, MAX(m.date), MAX(CASE WHEN m.is_from_me = 0 THEN m.date END)
-            FROM chat_message_join cmj JOIN message m ON m.ROWID = cmj.message_id
-            WHERE \(Self.plain) GROUP BY cmj.chat_id
-            """) { row in
-            rows[row.int(0)]?.changed = row.isNull(1) ? nil : row.int(1)
-            rows[row.int(0)]?.incoming = row.isNull(2) ? nil : row.int(2)
+            FROM message m CROSS JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+            WHERE m.ROWID > ? AND \(Self.plain) GROUP BY cmj.chat_id
+            """, [from]) { row in
+            var times = newest.chats[row.int(0)] ?? Newest.Times()
+            if !row.isNull(1) { times.changed = max(times.changed ?? .min, row.int(1)) }
+            if !row.isNull(2) { times.incoming = max(times.incoming ?? .min, row.int(2)) }
+            newest.chats[row.int(0)] = times
         }
+        newest.row = top
         // Unread: from someone else, not read, and after the last message Messages has seen read in the
         // chat (which leaves out old messages left marked unread that Messages itself doesn't count).
         try db.rows("""
@@ -146,7 +173,8 @@ struct MessagesReader: Sendable {
             """) { row in rows[row.int(0)]?.unread = Int(row.int(1)) }
 
         var merged: [String: Chat] = [:]
-        for row in rows.values.sorted(by: { ($0.changed ?? 0, $0.rowid) > ($1.changed ?? 0, $1.rowid) }) {
+        let ordered = rows.values.sorted { (newest.chats[$0.rowid]?.changed ?? 0, $0.rowid) > (newest.chats[$1.rowid]?.changed ?? 0, $1.rowid) }
+        for row in ordered {
             let key = row.identifier.lowercased()
             var chat = merged[key] ?? Chat(id: Ids.chat(identifier: key, salt: salt), guids: [], rowids: [], identifier: row.identifier,
                                            isGroup: row.isGroup, displayName: row.displayName, handles: [])
@@ -155,31 +183,57 @@ struct MessagesReader: Sendable {
             chat.displayName = chat.displayName ?? row.displayName
             for handle in row.handles where !chat.handles.contains(handle) { chat.handles.append(handle) }
             chat.unread += row.unread
-            chat.changed = max(chat.changed, row.changed.map(Self.date))
-            chat.incoming = max(chat.incoming, row.incoming.map(Self.date))
+            chat.changed = max(chat.changed, newest.chats[row.rowid]?.changed.map(Self.date))
+            chat.incoming = max(chat.incoming, newest.chats[row.rowid]?.incoming.map(Self.date))
             merged[key] = chat
         }
-        return merged.values.map { chat in
+        let chats = merged.values.map { chat in
             var chat = chat
             chat.name = names.chatName(chat)
             return chat
         }.sorted { ($0.changed ?? .distantPast, $0.id) > ($1.changed ?? .distantPast, $1.id) }
+        return (chats, newest)
     }
 
-    /// A chat's messages, newest `limit` of them (before the message `before`, if given), oldest first;
-    /// and whether there are earlier ones.
-    func messages(of chat: Chat, before: Int64? = nil, limit: Int = 60, names: Names) throws(ReadError) -> (messages: [MessageItem], more: Bool) {
-        guard !chat.rowids.isEmpty else { return ([], false) }
+    /// A chat's messages, oldest first: the newest `limit` rows of them, or those before `before` (a
+    /// cursor this gave); whether there are earlier ones, and the cursor for them. Rows with nothing to
+    /// show are left out, and more are read while a page would otherwise come back empty.
+    func messages(of chat: Chat, before: String? = nil, limit: Int = 60, names: Names) throws(ReadError)
+        -> (messages: [MessageItem], more: Bool, cursor: String?) {
+        guard !chat.rowids.isEmpty else { return ([], false, nil) }
         let db = try Database(url)
+        var cursor = before.flatMap(Self.cursor)
+        var shown: [MessageItem] = []
+        var more = false
+        for _ in 0..<10 {
+            let page = try page(db, chat: chat, before: cursor, limit: limit, names: names)
+            shown = page.shown + shown
+            more = page.more
+            cursor = page.oldest
+            if !shown.isEmpty || !more { break }
+        }
+        return (shown, more, more ? cursor.map { "\($0.date)-\($0.row)" } : nil)
+    }
+
+    /// "date-row" read back.
+    static func cursor(_ text: String) -> (date: Int64, row: Int64)? {
+        let parts = text.split(separator: "-")
+        guard parts.count == 2, let date = Int64(parts[0]), let row = Int64(parts[1]) else { return nil }
+        return (date, row)
+    }
+
+    private func page(_ db: Database, chat: Chat, before: (date: Int64, row: Int64)?, limit: Int, names: Names) throws(ReadError)
+        -> (shown: [MessageItem], more: Bool, oldest: (date: Int64, row: Int64)?) {
         let chats = chat.rowids.map(String.init).joined(separator: ",")
         var values: [Any] = []
         var after = ""
         if let before {
-            after = "AND (m.date, m.ROWID) < (SELECT date, ROWID FROM message WHERE ROWID = ?)"
-            values.append(before)
+            after = "AND (m.date, m.ROWID) < (?, ?)"
+            values += [before.date, before.row]
         }
         values.append(limit + 1)
         var found: [MessageItem] = []
+        var stamps: [Int64] = []
         try db.rows("""
             SELECT m.ROWID, m.is_from_me, h.id, m.text, m.attributedBody, m.date
             FROM chat_message_join cmj JOIN message m ON m.ROWID = cmj.message_id LEFT JOIN handle h ON h.ROWID = m.handle_id
@@ -190,9 +244,14 @@ struct MessagesReader: Sendable {
             let sender = fromMe ? nil : row.text(2).map { names.name(of: $0) ?? Names.pretty($0) }
             found.append(MessageItem(id: row.int(0), fromMe: fromMe, sender: sender, text: Self.text(row.text(3), row.blob(4)),
                                      date: ms(Self.date(row.int(5))), attachments: []))
+            stamps.append(row.int(5))
         }
         let more = found.count > limit
-        if more { found.removeLast() }
+        if more {
+            found.removeLast()
+            stamps.removeLast()
+        }
+        let oldest = found.last.map { (date: stamps[stamps.count - 1], row: $0.id) }
         if !found.isEmpty {
             let ids = found.map { String($0.id) }.joined(separator: ",")
             var attached: [Int64: [AttachmentItem]] = [:]
@@ -206,8 +265,8 @@ struct MessagesReader: Sendable {
             }
             for index in found.indices { found[index].attachments = attached[found[index].id] ?? [] }
         }
-        // Nothing to show (a message unsent, or a sticker's empty carrier): left out.
-        return (found.filter { !$0.text.isEmpty || !$0.attachments.isEmpty }.reversed(), more)
+        // Nothing to show (a message unsent, an app's balloon, a sticker's empty carrier): left out.
+        return (found.filter { !$0.text.isEmpty || !$0.attachments.isEmpty }.reversed(), more, oldest)
     }
 
     /// An attachment's file, and the chats it was in.
@@ -215,7 +274,7 @@ struct MessagesReader: Sendable {
         let db = try Database(url)
         var file: AttachmentFile?
         try db.rows("""
-            SELECT a.filename, a.transfer_name, a.mime_type, a.uti, cmj.chat_id FROM attachment a
+            SELECT a.filename, a.transfer_name, a.mime_type, a.uti, cmj.chat_id, a.transfer_state FROM attachment a
             JOIN message_attachment_join maj ON maj.attachment_id = a.ROWID JOIN chat_message_join cmj ON cmj.message_id = maj.message_id
             WHERE a.ROWID = ?
             """, [id]) { row in
@@ -223,7 +282,8 @@ struct MessagesReader: Sendable {
             if file == nil {
                 let expanded = path.hasPrefix("~") ? FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst() : path
                 let url = URL(fileURLWithPath: expanded)
-                file = AttachmentFile(url: url, name: row.text(1) ?? url.lastPathComponent, mime: row.text(2), uti: row.text(3), chats: [])
+                file = AttachmentFile(url: url, name: row.text(1) ?? url.lastPathComponent, mime: row.text(2), uti: row.text(3), chats: [],
+                                      complete: row.isNull(5) || row.int(5) == 5)
             }
             file?.chats.insert(row.int(4))
         }

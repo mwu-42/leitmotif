@@ -8,9 +8,11 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 ## Build and check (never on screen)
 
 ```bash
-./build.sh               # build, install ~/Applications/leitmotif.app, link ~/.local/bin/leitmotif
+./test.sh                # the headless checks, on a synthetic chat.db made in the test (fails if it doesn't compile)
 ./build.sh --no-install  # just build/leitmotif.app
-./test.sh                # the headless checks, on a synthetic chat.db made in the test
+./build.sh               # build, install ~/Applications/leitmotif.app, link ~/.local/bin/leitmotif
+                         # (stops, without installing, while leitmotif is running)
+./build.sh --replace     # install over a running leitmotif: quits it and reopens it. Only when the owner asks
 ```
 
 ```bash
@@ -55,14 +57,17 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
   - Message text, names and numbers never leave the owner's own devices, and go only over the tailnet.
   - Never log them: log ids and counts. Chat ids are opaque (a salted hash), so they're safe to log.
   - Never print or commit the owner's Tailscale IP, MagicDNS name, the PC page's pairing code or keys,
-    or their email. Don't echo `tailnetAddresses()` in anything whose output you'll see.
+    or their email. Don't print what `Tailnet.address()` or `Tailnet.dnsName()` return in anything whose
+    output you'll see.
   - Never read the real `~/Library/Messages/chat.db` while working on this; it's private.
 - **Tests run headless.**
   - On a **synthetic** SQLite database built in the test, never the real `chat.db`.
   - Never send a message from a test: the send path has a dry run that returns the AppleScript (and
     its arguments) it would run.
-  - Tests must not trigger permission prompts: no Contacts store, no Apple events, no real `Process`
-    for osascript. The test binary refuses to run if any of them would be reached.
+  - Tests must not trigger permission prompts: no Contacts store, no Apple events, no osascript. The test
+    binary is built from `Sources/Core` and `Tests/` only, so the Contacts reader and the real runner
+    (`Sources/App`) aren't in it at all; sending goes through `DryRun`. It runs only with a scratch
+    `LEITMOTIF_HOME` in a temporary folder (which it empties first).
   - Test the web routes by calling them directly (or a server on 127.0.0.1), never on the tailnet.
 - **Hands off the owner's other things.**
   - Don't edit anything in `~/Oyl` or `~/toyl`.

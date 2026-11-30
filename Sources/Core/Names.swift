@@ -1,11 +1,17 @@
 import Foundation
 
 /// People's names by their numbers and addresses (from Contacts, when the owner allows it), and what a
-/// chat is called. Matching follows BlueBubbles' rules: addresses exactly, phone numbers by their
-/// digits, a number with its country code matching one without (the last 7 or more digits the same).
+/// chat is called. Addresses match exactly. Numbers match by their digits, or by the number within its
+/// country (Messages keeps "+15551234567"; Contacts may have "(555) 123-4567" or "020 7946 0018"):
+/// a "+1" number's last ten digits, otherwise the digits after a two- or three-digit country code, and
+/// a number without "+" less its trunk 0. Every lookup is a few dictionary lookups.
 struct Names: Sendable, Equatable {
     private var byAddress: [String: String] = [:]
+    /// By all of a number's digits, as written.
     private var byDigits: [String: String] = [:]
+    /// By the number within its country: a "+1" number's ten digits, a number written without "+"
+    /// less its trunk 0.
+    private var byNational: [String: String] = [:]
 
     static let none = Names()
 
@@ -20,7 +26,17 @@ struct Names: Sendable, Equatable {
 
     mutating func add(_ name: String, for handle: String) {
         let key = Self.key(handle)
-        if key.isPhone { byDigits[key.value] = byDigits[key.value] ?? name } else { byAddress[key.value] = byAddress[key.value] ?? name }
+        guard key.isPhone else {
+            byAddress[key.value] = byAddress[key.value] ?? name
+            return
+        }
+        guard !key.value.isEmpty else { return }
+        byDigits[key.value] = byDigits[key.value] ?? name
+        let international = handle.trimmingCharacters(in: .whitespaces).hasPrefix("+")
+        let northAmerican = key.value.count == 11 && key.value.hasPrefix("1") ? String(key.value.dropFirst()) : nil
+        if let national = international ? northAmerican : Self.withoutTrunk(key.value) {
+            byNational[national] = byNational[national] ?? name
+        }
     }
 
     var isEmpty: Bool { byAddress.isEmpty && byDigits.isEmpty }
@@ -29,17 +45,33 @@ struct Names: Sendable, Equatable {
     func name(of handle: String) -> String? {
         let key = Self.key(handle)
         guard key.isPhone else { return byAddress[key.value] }
-        if let exact = byDigits[key.value] { return exact }
-        // With or without a country code (1 to 3 digits), or a trunk 0.
-        let national = key.value.hasPrefix("0") ? String(key.value.dropFirst()) : key.value
-        guard national.count >= 7 else { return nil }
-        for (digits, name) in byDigits {
-            let other = digits.hasPrefix("0") ? String(digits.dropFirst()) : digits
-            let (longer, shorter) = other.count >= national.count ? (other, national) : (national, other)
-            guard shorter.count >= 7, (1...3).contains(longer.count - shorter.count) else { continue }
-            if longer.hasSuffix(shorter) { return name }
+        let digits = key.value
+        guard !digits.isEmpty else { return nil }
+        if let exact = byDigits[digits] { return exact }
+        var candidates: [String] = []
+        if handle.trimmingCharacters(in: .whitespaces).hasPrefix("+") {
+            // The country code's digits come off: "1" (and exactly ten left) for North America, else two or three.
+            if digits.count == 11, digits.hasPrefix("1") { candidates.append(String(digits.dropFirst())) } else if !digits.hasPrefix("1") {
+                candidates += [2, 3].filter { digits.count - $0 >= 7 }.map { String(digits.dropFirst($0)) }
+            }
+        } else {
+            if let national = Self.withoutTrunk(digits) { candidates.append(national) }
+            if let national = Self.northAmerican(digits) { candidates.append(national) }
         }
+        for candidate in candidates { if let name = byNational[candidate] ?? byDigits[candidate] { return name } }
         return nil
+    }
+
+    /// A North American number's ten digits ("15551234567" or "5551234567"), else nil.
+    private static func northAmerican(_ digits: String) -> String? {
+        if digits.count == 11, digits.hasPrefix("1") { return String(digits.dropFirst()) }
+        return digits.count == 10 ? digits : nil
+    }
+
+    /// A number without its trunk 0, if it's long enough to be one (not a short code).
+    private static func withoutTrunk(_ digits: String) -> String? {
+        let national = digits.hasPrefix("0") ? String(digits.dropFirst()) : digits
+        return national.count >= 7 ? national : nil
     }
 
     static func key(_ handle: String) -> (isPhone: Bool, value: String) {

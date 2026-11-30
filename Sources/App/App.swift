@@ -23,19 +23,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     lazy var panel = PanelController(library: library, model: model)
     private var window: NSWindow?
     private var tick: Timer?
+    /// Keeps macOS from napping leitmotif while its window's closed: Oyl's snapshot and the PC page
+    /// depend on its looking at Messages each second.
+    private var awake: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "following Messages for the boards")
         library.audioConverter = Osascript.m4a
-        model.start()
         model.showBoards = { [weak self] in self?.showWindow() }
         model.panelChanged = { [weak self] in self?.panel.update() }
+        // Messages is first read once people's names are in (or not long after), so the snapshot isn't
+        // written with numbers and then again with names.
+        var ticking = false
+        let startTicking = { [weak self] in
+            guard let self, !ticking else { return }
+            ticking = true
+            self.library.refresh(force: true)
+            let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.library.refresh() } }
+            tick.tolerance = 0.3
+            RunLoop.main.add(tick, forMode: .common)
+            self.tick = tick
+        }
+        model.start(then: startTicking)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { startTicking() }
         web.start()
         panel.start()
-        library.refresh(force: true)
-        let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.library.refresh() } }
-        tick.tolerance = 0.3
-        RunLoop.main.add(tick, forMode: .common)
-        self.tick = tick
         showWindow()
     }
 
@@ -99,8 +111,8 @@ final class AppModel: ObservableObject {
         self.contacts = contacts
     }
 
-    func start() {
-        loadNames()
+    func start(then: @escaping () -> Void = {}) {
+        loadNames(then: then)
         observers.append(NotificationCenter.default.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.loadNames() }
         })
@@ -115,14 +127,30 @@ final class AppModel: ObservableObject {
         })
     }
 
-    /// People's names from Contacts, if it's allowed (never asks: see `allowContacts`).
-    func loadNames() {
+    /// People's names from Contacts, if it's allowed (never asks: see `allowContacts`); none if it's
+    /// been turned off (so they go from the window, the PC page and Oyl's snapshot too).
+    func loadNames(then: @escaping () -> Void = {}) {
         contacts = CNContactStore.authorizationStatus(for: .contacts)
-        guard contacts == .authorized else { return }
+        guard contacts == .authorized else {
+            library.names = .none
+            return then()
+        }
         Task.detached(priority: .utility) {
             let names = Self.readContacts()
-            await MainActor.run { self.library.names = names }
+            await MainActor.run {
+                self.library.names = names
+                then()
+            }
         }
+    }
+
+    /// Quits and opens leitmotif again (Full Disk Access counts only from its next start).
+    func reopen() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+        try? process.run()
+        NSApp.terminate(nil)
     }
 
     /// Asks for Contacts: only when the owner chooses to.

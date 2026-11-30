@@ -59,8 +59,8 @@ struct TopBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Text("leitmotif").font(.system(size: 13, weight: .semibold))
-            let unread = library.snapshot.boards.reduce(0) { $0 + $1.unread }
-            if unread > 0 { Text("\(unread) new").font(.system(size: 12)).foregroundStyle(.secondary) }
+            let unread = library.unreadOnBoards
+            if unread > 0, library.readable { Text("\(unread) new").font(.system(size: 12)).foregroundStyle(.secondary) }
             Spacer()
             Button {
                 model.renaming = library.addBoard(named: "")
@@ -108,9 +108,10 @@ struct AccessBanner: View {
     var body: some View {
         Banner(symbol: "lock", title: "leitmotif can't read your messages yet",
                detail: "It reads Messages' own database on this Mac (only reads it), and macOS keeps that behind Full Disk Access. "
-                   + "Turn leitmotif on in Privacy & Security, Full Disk Access. Until then your boards are kept, but their chats can't be shown.") {
+                   + "Turn leitmotif on in Privacy & Security, Full Disk Access, then quit and reopen leitmotif (macOS lets it in only from its next start). "
+                   + "Until then your boards are kept, but their chats can't be shown.") {
             Button("Open Full Disk Access") { model.openFullDiskAccess() }
-            Button("Check again") { library.refresh(force: true) }
+            Button("Quit and Reopen") { model.reopen() }
         }
     }
 }
@@ -187,13 +188,16 @@ struct BoardColumn: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(Theme.column))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(dropping ? Color.accentColor : Theme.line, lineWidth: dropping ? 2 : 1))
         .dropDestination(for: String.self) { items, _ in
+            var moved = false
             for item in items {
+                // Only a chat dragged off one of the boards ("board|chat"), and not onto its own board.
                 let parts = item.split(separator: "|").map(String.init)
-                guard parts.count == 2 else { continue }
-                library.add(chat: parts[1], to: board.id)
-                if parts[0] != board.id { library.remove(chat: parts[1], from: parts[0]) }
+                guard parts.count == 2, parts[0] != board.id, library.store.boards.contains(where: { $0.id == parts[0] && $0.chats.contains(parts[1]) })
+                else { continue }
+                library.move(chat: parts[1], from: parts[0], to: board.id)
+                moved = true
             }
-            return true
+            return moved
         } isTargeted: { dropping = $0 }
         .confirmationDialog("Delete the board “\(board.name)”?", isPresented: $deleting) {
             Button("Delete board", role: .destructive) { library.delete(board: board.id) }
@@ -296,10 +300,7 @@ struct ChatRow: View {
             if !others.isEmpty {
                 Menu("Move to") {
                     ForEach(others) { other in
-                        Button(other.name) {
-                            library.add(chat: chat.id, to: other.id)
-                            library.remove(chat: chat.id, from: board.id)
-                        }
+                        Button(other.name) { library.move(chat: chat.id, from: board.id, to: other.id) }
                     }
                 }
             }
@@ -391,8 +392,12 @@ struct SettingsView: View {
                 switch library.state {
                 case .readable: Row(symbol: "checkmark.circle.fill", tint: .green, text: "leitmotif can read Messages (\(library.chats.count) chats).")
                 case .notPermitted:
-                    Row(symbol: "lock.fill", tint: .orange, text: "leitmotif needs Full Disk Access to read Messages' database. It only reads it.")
-                    Button("Open Full Disk Access") { model.openFullDiskAccess() }
+                    Row(symbol: "lock.fill", tint: .orange, text: "leitmotif needs Full Disk Access to read Messages' database. It only reads it. "
+                        + "After turning it on, quit and reopen leitmotif.")
+                    HStack {
+                        Button("Open Full Disk Access") { model.openFullDiskAccess() }
+                        Button("Quit and Reopen") { model.reopen() }
+                    }
                 case let .unexpected(why): Row(symbol: "exclamationmark.triangle.fill", tint: .orange, text: "Messages' database didn't read as expected: \(why)")
                 case .unknown: Row(symbol: "hourglass", tint: .secondary, text: "Reading Messages…")
                 }
@@ -453,6 +458,10 @@ struct SettingsView: View {
                     if let pairing = web.pairing {
                         if let paired = pairing.paired {
                             Row(symbol: "checkmark.circle.fill", tint: .green, text: "Paired: \(paired).")
+                            Button("Pair another browser") { web.pair() }
+                        } else if pairing.tries >= Pairing.mostTries {
+                            Row(symbol: "xmark.circle.fill", tint: .orange, text: "That code was tried wrongly five times, so it no longer works.")
+                            Button("Make a new code") { web.pair() }
                         } else {
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Text(pairing.code.prefix(3) + " " + pairing.code.suffix(3))
