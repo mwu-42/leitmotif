@@ -154,6 +154,19 @@ enum Tests {
         check(Tailnet.isTailnet([100, 64, 0, 1]) && Tailnet.isTailnet([100, 127, 255, 255]), "tailnet range")
         check(!Tailnet.isTailnet([100, 128, 0, 1]) && !Tailnet.isTailnet([192, 168, 1, 2]), "outside it")
         check(Tailnet.isAllowed(.hostPort(host: "127.0.0.1", port: 1)) && !Tailnet.isAllowed(.hostPort(host: "192.168.1.2", port: 1)), "who may connect")
+
+        // The panel beside Messages' window.
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 875), second = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        let window = CGRect(x: 200, y: 100, width: 800, height: 600)
+        check(Beside.place(width: 250, gap: 8, beside: window, screens: [screen]) == CGRect(x: 1008, y: 100, width: 250, height: 600), "on the right, top-aligned")
+        let wide = CGRect(x: 400, y: 100, width: 900, height: 600)
+        check(Beside.place(width: 250, gap: 8, beside: wide, screens: [screen]) == CGRect(x: 142, y: 100, width: 250, height: 600), "on the left when the right's full")
+        check(Beside.place(width: 250, gap: 8, beside: wide, screens: [screen, second])?.minX == 142, "not straddling two screens")
+        let edge = CGRect(x: 600, y: 100, width: 840, height: 600)
+        check(Beside.place(width: 250, gap: 8, beside: edge, screens: [screen, second])?.minX == 1448, "on the next screen when it's there")
+        let full = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        check(Beside.place(width: 250, gap: 8, beside: full, screens: [screen]) == CGRect(x: 1182, y: 155, width: 250, height: 720), "inside a full-screen window")
+        check(Beside.place(width: 250, gap: 8, beside: CGRect(x: 0, y: 0, width: 400, height: 80), screens: [screen]) == nil, "nowhere for a sliver")
     }
 
     // MARK: Sending (dry run only)

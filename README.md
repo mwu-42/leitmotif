@@ -26,6 +26,13 @@ leitmotif may control Messages. A file is first copied into a folder of leitmoti
 attachments folder (`~/Library/Messages/Attachments/leitmotif`), which Messages sends from without copying
 again, so those copies are kept, as Messages' own are.
 
+**Beside Messages.** While Messages is the app in front, your boards float in a narrow panel beside its window,
+to its right (or its left, when there's no room on the right), and follow it as you move or resize it.
+Clicking a chat there opens it in Messages without leaving Messages; right-click to reply in leitmotif
+instead. The panel goes away when you switch to another app. It finds Messages' window from the list of
+windows on screen, which needs no permission, and only looks while Messages is in front. Turn it off in
+Settings, under Beside Messages.
+
 **Reading Messages.** Apple has no Messages API, so leitmotif reads Messages' own database
 (`~/Library/Messages/chat.db`), only ever reading it, as BlueBubbles does. It looks at the database every
 second and reads it again only when it has changed. Each read opens it, reads, and closes it again, so it never
@@ -63,9 +70,9 @@ until you turn it on, and the page stops when Tailscale isn't running.
 **Privacy.** Your messages, names and numbers stay on your devices. leitmotif's logs hold only ids (a chat's
 id is a salted hash, never its number) and counts. Its files are readable by you alone.
 
-**Not yet.** The panel beside Messages comes next. There will be no reactions,
-edits, unsending, typing indicators or marking as read: those need BlueBubbles' Private API, which needs
-System Integrity Protection off.
+**Left out.** There are no reactions, edits, unsending, typing indicators or marking as read: those need
+BlueBubbles' Private API, which needs System Integrity Protection off. Chats that aren't on a board aren't
+reachable from the PC page.
 
 ## Building and checking
 

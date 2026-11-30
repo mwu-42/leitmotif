@@ -408,6 +408,14 @@ struct SettingsView: View {
                     Button("Open Contacts settings") { model.openContactsSettings() }
                 }
             }
+            Section(title: "Beside Messages") {
+                Toggle("Show the boards beside Messages' window while it's in front", isOn: Binding(get: { library.panel }, set: {
+                    library.panel = $0
+                    model.panelChanged()
+                }))
+                .toggleStyle(.checkbox)
+                .font(.system(size: 12))
+            }
             if let web = model.web { PCSection(web: web) }
             Spacer(minLength: 0)
         }

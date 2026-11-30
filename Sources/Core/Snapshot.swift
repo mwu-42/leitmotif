@@ -87,3 +87,21 @@ struct Snapshot: Codable, Equatable, Sendable {
 }
 
 func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
+
+/// Where a panel goes beside a window (all in AppKit's coordinates): on its right if that's on a
+/// screen, else on its left, else just inside its right edge (a full-screen window); top-aligned, as
+/// tall as the window (at most 720), within its screen. Nil when there's no room at all.
+enum Beside {
+    static func place(width: CGFloat, gap: CGFloat, beside window: CGRect, screens: [CGRect]) -> CGRect? {
+        guard let screen = screens.first(where: { $0.intersects(window) }) ?? screens.first else { return nil }
+        let top = min(window.maxY, screen.maxY), bottom = max(window.minY, screen.minY)
+        let height = min(top - bottom, 720)
+        guard height >= 120 else { return nil }
+        let y = top - height
+        let right = CGRect(x: window.maxX + gap, y: y, width: width, height: height)
+        if screens.contains(where: { $0.contains(right) }) { return right }
+        let left = CGRect(x: window.minX - gap - width, y: y, width: width, height: height)
+        if screens.contains(where: { $0.contains(left) }) { return left }
+        return CGRect(x: min(window.maxX, screen.maxX) - width - gap, y: y, width: width, height: height)
+    }
+}

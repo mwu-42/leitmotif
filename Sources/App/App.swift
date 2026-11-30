@@ -20,13 +20,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let library = Library(runner: Osascript())
     lazy var web = WebController(library: library)
     lazy var model = AppModel(library: library, web: web)
+    lazy var panel = PanelController(library: library, model: model)
     private var window: NSWindow?
     private var tick: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         library.audioConverter = Osascript.m4a
         model.start()
+        model.showBoards = { [weak self] in self?.showWindow() }
+        model.panelChanged = { [weak self] in self?.panel.update() }
         web.start()
+        panel.start()
         library.refresh(force: true)
         let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.library.refresh() } }
         tick.tolerance = 0.3
@@ -71,6 +75,10 @@ final class AppModel: ObservableObject {
     @Published var contacts: CNAuthorizationStatus
     @Published var sheet: Sheet?
     @Published var renaming: String?
+    /// Brings the boards' window up (from the panel beside Messages).
+    var showBoards: () -> Void = {}
+    /// Tells the panel its setting changed.
+    var panelChanged: () -> Void = {}
 
     enum Sheet: Identifiable, Equatable {
         case addChats(board: String), settings, chat(String)

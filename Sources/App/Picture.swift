@@ -35,6 +35,9 @@ enum Picture {
                 guard library.store.boards.indices.contains(index) else { return 2 }
                 root = AnyView(AddChats(model: model, library: library, boardID: library.store.boards[index].id))
                 size = NSSize(width: 440, height: 540)
+            case "panel":
+                root = AnyView(PanelView(model: model, library: library))
+                size = NSSize(width: PanelController.width, height: 600)
             case let one where one.hasPrefix("chat:"):
                 let index = Int(one.dropFirst(5)) ?? 0
                 guard library.chats.indices.contains(index) else { return 2 }

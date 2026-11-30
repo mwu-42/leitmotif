@@ -17,7 +17,7 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 # the window, drawn offscreen from a made-up world (no Dock icon, no window, no Contacts, no sending):
 ./test.sh && export LEITMOTIF_HOME=/tmp/lm LEITMOTIF_CHATDB=/tmp/lm/chat.db
 build/test/leitmotif-tests --demo          # a synthetic chat.db and three boards in /tmp/lm
-leitmotif __snapshot /tmp/b.png [boards|settings|add:<n>] [dark] [contacts]
+leitmotif __snapshot /tmp/b.png [boards|settings|add:<n>|chat:<n>|panel] [dark] [contacts]
 leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real server on 127.0.0.1, a web view paired through the real route
 ```
 
@@ -45,7 +45,7 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
   - `Store.swift` (`leitmotif.json`, paths, ids), `Snapshot.swift` (`boards.json`, what Oyl reads).
   - `Sender.swift` (AppleScript plans, with `DryRun`), `Web.swift` + `WebRoutes.swift` + `Page.swift`
     (the PC page), `Attachments.swift`.
-- `Sources/App`: the window (`Views.swift`), `App.swift`, `Osascript.swift` (the real runner), `Picture.swift`.
+- `Sources/App`: the window (`Views.swift`), the reply sheet (`ChatView.swift`), the panel beside Messages (`Panel.swift`), the PC page's server (`WebController.swift`), `App.swift`, `Osascript.swift` (the real runner), `Picture.swift` and `WebPicture.swift` (offscreen pictures).
 - `Sources/CLI`: `leitmotif boards [--json]`.
 - `Tests/`: `Synthetic.swift` makes the made-up `chat.db`; `Tests.swift` holds the checks.
 
