@@ -1,17 +1,17 @@
 # leitmotif
 
-Your iMessages on your Mac, organised into boards. A Mac app of its own, built with the command line
+Your iMessages on your Mac, organised into clusters. A Mac app of its own, built with the command line
 tools (`./build.sh`), that works alongside Oyl.
 
-**Boards.** A board is a group of chats you name, like School or Family. The window shows your boards side
-by side. Make one with New board, name it (double-click a name to change it), and fill it with Add chats,
-which lists every chat in Messages, the most recent first, with a search. Drag a chat from one board to
-another, or use its right-click menu to move it or take it off. A board's menu moves it left or right, or
-deletes it (its chats stay in Messages). A chat can be on several boards. The boards are kept in
+**Clusters.** A cluster is a group of chats you name, like School or Family. The window shows your clusters side
+by side. Make one with New cluster, name it (double-click a name to change it), and fill it with Add chats,
+which lists every chat in Messages, the most recent first, with a search. Drag a chat from one cluster to
+another, or use its right-click menu to move it or take it off. A cluster's menu moves it left or right, or
+deletes it (its chats stay in Messages). A chat can be in several clusters. The clusters are kept in
 `~/Library/Application Support/leitmotif/leitmotif.json`.
 
-**New messages.** Each chat on a board has a blue dot and a count when it has messages you haven't read, and
-each board shows its total. A message counts as new when it's from someone else, Messages hasn't marked it
+**New messages.** Each chat in a cluster has a blue dot and a count when it has messages you haven't read, and
+each cluster shows its total. A message counts as new when it's from someone else, Messages hasn't marked it
 read, and it came after the last message Messages saw read in that chat. That leaves out tapbacks, group
 renames and old messages left unread forever, which Messages itself doesn't count either. Reading a chat on
 your iPhone clears its mark here within a second or two.
@@ -28,12 +28,15 @@ Korean included). A file is first copied into a folder of leitmotif's own in Mes
 attachments folder (`~/Library/Messages/Attachments/leitmotif`), which Messages sends from without copying
 again, so those copies are kept, as Messages' own are.
 
-**Beside Messages.** While Messages is the app in front, your boards float in a narrow panel beside its window,
-to its right (or its left, when there's no room on the right), and follow it as you move or resize it.
-Clicking a chat there opens it in Messages without leaving Messages; right-click to reply in leitmotif
-instead. The panel goes away when you switch to another app. It finds Messages' window from the list of
-windows on screen, which needs no permission, and only looks while Messages is in front. Turn it off in
-Settings, under Beside Messages.
+**On Messages.** While Messages is the app in front, a small glass tab sits on its window's left edge, near the
+top, in Messages' own Liquid Glass, with the number of new messages in your clusters. Point at it and it opens
+into a drawer of your clusters, one under another, each chat a round face with its initials (as Messages shows
+pinned conversations) and a blue count when it has new messages. It folds away when the pointer leaves, or click
+the tab (or the pin) to keep it open. Clicking a face opens the chat in Messages without leaving Messages;
+right-click to reply in leitmotif instead. When there's no room to the left of Messages' window, the tab and
+drawer sit just inside its edge. It follows the window as you move it, and goes when you switch to another app.
+It finds Messages' window from the list of windows on screen, which needs no permission. Turn it off in
+Settings, under On Messages.
 
 **Reading Messages.** Apple has no Messages API, so leitmotif reads Messages' own database
 (`~/Library/Messages/chat.db`), only ever reading it, as BlueBubbles does. It looks at the database every
@@ -43,32 +46,32 @@ itself.
 
 **Full Disk Access.** macOS keeps Messages' database behind Full Disk Access. Until leitmotif has it, the window
 says so and why, with a button to the right page of System Settings, and Quit and Reopen (macOS lets an
-app in only from its next start). Your boards are still there to see and
+app in only from its next start). Your clusters are still there to see and
 change, but their chats can't be shown.
 
 **Names.** With your say-so (Use Contacts, in the window or in Settings), leitmotif shows your contacts' names
 instead of their numbers. Without it you see numbers, written the usual way. A group with no name of its own
 is called by its people's names.
 
-**For Oyl.** leitmotif writes a snapshot of your boards for Oyl to read: each board's name and new-message
+**For Oyl.** leitmotif writes a snapshot of your clusters for Oyl to read: each cluster's name and new-message
 count, its chats' ids, names and counts, and when each last changed. It's in
-`~/Library/Application Support/leitmotif/boards.json`, written whole and only when something changes.
-`leitmotif boards --json` prints the same thing, and `leitmotif boards` prints it readably.
+`~/Library/Application Support/leitmotif/clusters.json`, written whole and only when something changes.
+`leitmotif clusters --json` prints the same thing, and `leitmotif clusters` prints it readably.
 `docs/oyl-integration.md` tells Oyl's agent how to use it, and `docs/oyl-changes.md` keeps a numbered note of
 each change Oyl needs to know about.
 
-**Your PC.** Turn on "Show your boards on your PC" in Settings, and leitmotif serves a page with the same
-boards to your Windows PC: open the address Settings shows (your Mac's Tailscale name, or its Tailscale
+**Your PC.** Turn on "Show your clusters on your PC" in Settings, and leitmotif serves a page with the same
+clusters to your Windows PC: open the address Settings shows (your Mac's Tailscale name, or its Tailscale
 address, on port 47670) in any browser. Nothing is installed on the PC. leitmotif listens on your Mac's
 tailnet address only, never on its other networks, so only your own devices on Tailscale can reach it. The
 first time, the page asks for a code: choose Pair a browser in Settings and type the six digits it shows
 (they work once, for five minutes, five tries; Settings says when a code's used up). The browser then keeps a key of its own; Forget paired
-browsers takes them all away. On the page, the boards sit side by side as on the Mac, with the same marks.
+browsers takes them all away. On the page, the clusters sit side by side as on the Mac, with the same marks.
 Click a chat to read it beside them, photos and videos shown (iPhone photos made JPEG and voice messages
 made M4A, so Windows can show and play them), and other files to download. New messages arrive within a
 few seconds. You can reply from the page, and attach files: a draft
 stays with its chat, files chosen for one chat never go to another, and a message that couldn't be sent says
-why. Videos play from where you seek, and a photo still downloading to the Mac is tried again. Only chats on your boards are reachable from the
+why. Videos play from where you seek, and a photo still downloading to the Mac is tried again. Only chats in your clusters are reachable from the
 page. Reading a chat there doesn't mark it read in Messages (that needs the Private API). The setting is off
 until you turn it on, and the page stops when Tailscale isn't running.
 
@@ -80,7 +83,7 @@ it still looks at Messages every second with its window closed.
 id is a salted hash, never its number) and counts. Its files are readable by you alone.
 
 **Left out.** There are no reactions, edits, unsending, typing indicators or marking as read: those need
-BlueBubbles' Private API, which needs System Integrity Protection off. Chats that aren't on a board aren't
+BlueBubbles' Private API, which needs System Integrity Protection off. Chats that aren't in a cluster aren't
 reachable from the PC page.
 
 ## Building and checking

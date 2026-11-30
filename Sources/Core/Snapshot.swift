@@ -23,18 +23,18 @@ struct Chat: Equatable, Sendable, Identifiable {
     var name = ""
 }
 
-/// What Oyl reads: `boards.json` in leitmotif's folder, and `leitmotif boards --json` (the same). See
+/// What Oyl reads: `clusters.json` in leitmotif's folder, and `leitmotif clusters --json` (the same). See
 /// docs/oyl-integration.md; any change here needs an entry in docs/oyl-changes.md.
 struct Snapshot: Codable, Equatable, Sendable {
     var leitmotif = 1
     /// When its contents last changed (ms since 1970).
     var updated: Int64
-    /// Whether leitmotif can read Messages (it needs Full Disk Access). False: the boards are there but
+    /// Whether leitmotif can read Messages (it needs Full Disk Access). False: the clusters are there but
     /// their chats' counts and times aren't known.
     var readable: Bool
-    var boards: [BoardEntry]
+    var clusters: [ClusterEntry]
 
-    struct BoardEntry: Codable, Equatable, Sendable {
+    struct ClusterEntry: Codable, Equatable, Sendable {
         var id: String
         var name: String
         /// Its chats' unread messages, together.
@@ -54,19 +54,19 @@ struct Snapshot: Codable, Equatable, Sendable {
         var group: Bool
     }
 
-    static func make(boards: [Board], chats: [String: Chat], readable: Bool, now: Date) -> Snapshot {
-        let entries = boards.map { board -> BoardEntry in
-            let rows = board.chats.compactMap { chats[$0] }.map {
+    static func make(clusters: [Cluster], chats: [String: Chat], readable: Bool, now: Date) -> Snapshot {
+        let entries = clusters.map { cluster -> ClusterEntry in
+            let rows = cluster.chats.compactMap { chats[$0] }.map {
                 ChatEntry(id: $0.id, name: $0.name, unread: $0.unread, changed: $0.changed.map(ms), incoming: $0.incoming.map(ms), group: $0.isGroup)
             }
-            return BoardEntry(id: board.id, name: board.name, unread: rows.reduce(0) { $0 + $1.unread },
+            return ClusterEntry(id: cluster.id, name: cluster.name, unread: rows.reduce(0) { $0 + $1.unread },
                               changed: rows.compactMap(\.changed).max(), incoming: rows.compactMap(\.incoming).max(), chats: rows)
         }
-        return Snapshot(updated: ms(now), readable: readable, boards: entries)
+        return Snapshot(updated: ms(now), readable: readable, clusters: entries)
     }
 
     /// The same, but for when it was made.
-    func sameContents(as other: Snapshot) -> Bool { readable == other.readable && boards == other.boards && leitmotif == other.leitmotif }
+    func sameContents(as other: Snapshot) -> Bool { readable == other.readable && clusters == other.clusters && leitmotif == other.leitmotif }
 
     var data: Data {
         let encoder = JSONEncoder()
@@ -88,22 +88,31 @@ struct Snapshot: Codable, Equatable, Sendable {
 
 func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
-/// Where a panel goes beside a window (all in AppKit's coordinates): on its right if that's on a
-/// screen, else on its left, else just inside its right edge (a full-screen window); top-aligned, as
-/// tall as the window (at most 720), within its screen. Nil when there's no room at all.
-enum Beside {
-    static func place(width: CGFloat, gap: CGFloat, beside window: CGRect, screens: [CGRect]) -> CGRect? {
-        // The screen holding most of the window.
+/// Where leitmotif's notch sits on Messages' window (all in AppKit's coordinates): a tab flush against
+/// the window's left edge near its top (below its rounded corner and title bar), that opens into a
+/// drawer from the same place. Outside the window when the screen has room to its left; otherwise just
+/// inside its edge, over Messages' sidebar.
+enum Notch {
+    static let tab = CGSize(width: 34, height: 64)
+    static let open = CGSize(width: 300, height: 540)
+    /// How far below the window's top the notch starts.
+    static let below: CGFloat = 52
+
+    struct Place: Equatable {
+        var frame: CGRect
+        /// Inside the window's edge (no room to its left), so it's square on its left, not its right.
+        var inside: Bool
+    }
+
+    static func place(beside window: CGRect, screens: [CGRect], open isOpen: Bool) -> Place? {
         let area = { (screen: CGRect) -> CGFloat in let both = screen.intersection(window); return both.isNull ? 0 : both.width * both.height }
         guard let screen = screens.filter({ area($0) > 0 }).max(by: { area($0) < area($1) }) ?? screens.first else { return nil }
-        let top = min(window.maxY, screen.maxY), bottom = max(window.minY, screen.minY)
-        let height = min(top - bottom, 720)
-        guard height >= 120 else { return nil }
-        let y = top - height
-        let right = CGRect(x: window.maxX + gap, y: y, width: width, height: height)
-        if screens.contains(where: { $0.contains(right) }) { return right }
-        let left = CGRect(x: window.minX - gap - width, y: y, width: width, height: height)
-        if screens.contains(where: { $0.contains(left) }) { return left }
-        return CGRect(x: min(window.maxX, screen.maxX) - width - gap, y: y, width: width, height: height)
+        let top = min(window.maxY, screen.maxY) - below
+        let floor = max(window.minY + 12, screen.minY)
+        let size = isOpen ? CGSize(width: open.width, height: min(open.height, top - floor)) : tab
+        guard top - floor >= tab.height else { return nil }
+        let outside = CGRect(x: window.minX - size.width, y: top - size.height, width: size.width, height: size.height)
+        if screens.contains(where: { $0.contains(outside) }) { return Place(frame: outside, inside: false) }
+        return Place(frame: CGRect(x: window.minX, y: top - size.height, width: size.width, height: size.height), inside: true)
     }
 }

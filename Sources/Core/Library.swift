@@ -7,7 +7,7 @@ enum ReadState: Equatable, Sendable {
     case unknown, readable, notPermitted, unexpected(String)
 }
 
-/// leitmotif's model: the owner's boards (kept in leitmotif.json), Messages' chats (read from chat.db
+/// leitmotif's model: the owner's clusters (kept in leitmotif.json), Messages' chats (read from chat.db
 /// whenever it changes), sending, and what the PC page and Oyl see. The app's window and panel show it;
 /// the tests drive it on a synthetic database.
 @MainActor
@@ -51,17 +51,22 @@ final class Library: ObservableObject, WebBackend {
         self.runner = runner
         self.outgoing = outgoing
         let kept = Snapshot.read(snapshotURL)
-        self.snapshot = kept ?? Snapshot(updated: 0, readable: false, boards: [])
+        self.snapshot = kept ?? Snapshot(updated: 0, readable: false, clusters: [])
         self.written = kept
         if !FileManager.default.fileExists(atPath: storeURL.path) { save() }
+        // The snapshot was boards.json before clusters had their name: that one goes (only if it's ours).
+        let old = snapshotURL.deletingLastPathComponent().appendingPathComponent("boards.json")
+        if old != snapshotURL, let data = try? Data(contentsOf: old), (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["leitmotif"] != nil {
+            try? FileManager.default.removeItem(at: old)
+        }
     }
 
     var readable: Bool { state == .readable }
 
     func chat(_ id: String) -> Chat? { byID[id] }
 
-    /// New messages on the boards, each chat counted once (a chat can be on several boards).
-    var unreadOnBoards: Int { Set(store.boards.flatMap(\.chats)).compactMap { byID[$0]?.unread }.reduce(0, +) }
+    /// New messages on the clusters, each chat counted once (a chat can be on several clusters).
+    var unreadOnClusters: Int { Set(store.clusters.flatMap(\.chats)).compactMap { byID[$0]?.unread }.reduce(0, +) }
 
     // MARK: Reading
 
@@ -119,7 +124,7 @@ final class Library: ObservableObject, WebBackend {
             // Messages busy for a moment: as it was, and read again next time.
             break
         case let .failure(error):
-            // Kept as last read, so a moment's trouble doesn't empty the boards.
+            // Kept as last read, so a moment's trouble doesn't empty the clusters.
             let next: ReadState
             switch error {
             case .notPermitted, .busy: next = .notPermitted
@@ -143,7 +148,7 @@ final class Library: ObservableObject, WebBackend {
     }
 
     private func writeSnapshot() {
-        let made = Snapshot.make(boards: store.boards, chats: byID, readable: readable, now: Date())
+        let made = Snapshot.make(clusters: store.clusters, chats: byID, readable: readable, now: Date())
         if !made.sameContents(as: snapshot) { snapshot = made }
         // Written when it differs from what's on disk, and tried again next time if writing failed.
         if let written, written.sameContents(as: made), FileManager.default.fileExists(atPath: snapshotURL.path) { return }
@@ -152,11 +157,11 @@ final class Library: ObservableObject, WebBackend {
             written = snapshot
         } catch {
             written = nil
-            Self.log.error("Couldn't write the boards' snapshot: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("Couldn't write the clusters' snapshot: \(error.localizedDescription, privacy: .public)")
         }
     }
 
-    // MARK: Boards
+    // MARK: Clusters
 
     private func change(_ edit: (inout StoreFile) -> Void) {
         var next = store
@@ -171,71 +176,71 @@ final class Library: ObservableObject, WebBackend {
         do {
             try store.save(to: storeURL)
         } catch {
-            Self.log.error("Couldn't save the boards: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("Couldn't save the clusters: \(error.localizedDescription, privacy: .public)")
         }
     }
 
     @discardableResult
-    func addBoard(named name: String) -> String {
-        let id = Ids.board()
-        let name = Self.cleanName(name, or: "Board \(store.boards.count + 1)")
-        change { $0.boards.append(Board(id: id, name: name, chats: [])) }
+    func addCluster(named name: String) -> String {
+        let id = Ids.cluster()
+        let name = Self.cleanName(name, or: "Cluster \(store.clusters.count + 1)")
+        change { $0.clusters.append(Cluster(id: id, name: name, chats: [])) }
         return id
     }
 
-    func rename(board id: String, to name: String) {
+    func rename(cluster id: String, to name: String) {
         let name = Self.cleanName(name, or: "")
         guard !name.isEmpty else { return }
         change { store in
-            if let i = store.boards.firstIndex(where: { $0.id == id }) { store.boards[i].name = name }
+            if let i = store.clusters.firstIndex(where: { $0.id == id }) { store.clusters[i].name = name }
         }
     }
 
-    func delete(board id: String) {
-        change { $0.boards.removeAll { $0.id == id } }
+    func delete(cluster id: String) {
+        change { $0.clusters.removeAll { $0.id == id } }
     }
 
-    /// Moves a board to `index` among the boards.
-    func move(board id: String, to index: Int) {
+    /// Moves a cluster to `index` among the clusters.
+    func move(cluster id: String, to index: Int) {
         change { store in
-            guard let from = store.boards.firstIndex(where: { $0.id == id }) else { return }
-            let board = store.boards.remove(at: from)
-            store.boards.insert(board, at: max(0, min(index, store.boards.count)))
+            guard let from = store.clusters.firstIndex(where: { $0.id == id }) else { return }
+            let cluster = store.clusters.remove(at: from)
+            store.clusters.insert(cluster, at: max(0, min(index, store.clusters.count)))
         }
     }
 
-    /// Puts `chat` on the board (at the end, or at `index`), once.
-    func add(chat: String, to board: String, at index: Int? = nil) {
+    /// Puts `chat` on the cluster (at the end, or at `index`), once.
+    func add(chat: String, to cluster: String, at index: Int? = nil) {
         change { store in
-            guard let i = store.boards.firstIndex(where: { $0.id == board }) else { return }
-            store.boards[i].chats.removeAll { $0 == chat }
-            let place = index.map { max(0, min($0, store.boards[i].chats.count)) } ?? store.boards[i].chats.count
-            store.boards[i].chats.insert(chat, at: place)
+            guard let i = store.clusters.firstIndex(where: { $0.id == cluster }) else { return }
+            store.clusters[i].chats.removeAll { $0 == chat }
+            let place = index.map { max(0, min($0, store.clusters[i].chats.count)) } ?? store.clusters[i].chats.count
+            store.clusters[i].chats.insert(chat, at: place)
         }
     }
 
-    /// Moves `chat` from one board to another in one change (so Oyl never sees it on both).
+    /// Moves `chat` from one cluster to another in one change (so Oyl never sees it on both).
     func move(chat: String, from: String, to: String) {
         guard from != to else { return }
         change { store in
-            guard let target = store.boards.firstIndex(where: { $0.id == to }) else { return }
-            if let source = store.boards.firstIndex(where: { $0.id == from }) { store.boards[source].chats.removeAll { $0 == chat } }
-            store.boards[target].chats.removeAll { $0 == chat }
-            store.boards[target].chats.append(chat)
+            guard let target = store.clusters.firstIndex(where: { $0.id == to }) else { return }
+            if let source = store.clusters.firstIndex(where: { $0.id == from }) { store.clusters[source].chats.removeAll { $0 == chat } }
+            store.clusters[target].chats.removeAll { $0 == chat }
+            store.clusters[target].chats.append(chat)
         }
     }
 
-    func remove(chat: String, from board: String) {
+    func remove(chat: String, from cluster: String) {
         change { store in
-            guard let i = store.boards.firstIndex(where: { $0.id == board }) else { return }
-            store.boards[i].chats.removeAll { $0 == chat }
+            guard let i = store.clusters.firstIndex(where: { $0.id == cluster }) else { return }
+            store.clusters[i].chats.removeAll { $0 == chat }
         }
     }
 
-    /// The chats on a board, in its order (those Messages no longer has are left out).
-    func chats(on board: Board) -> [Chat] { board.chats.compactMap { byID[$0] } }
+    /// The chats on a cluster, in its order (those Messages no longer has are left out).
+    func chats(on cluster: Cluster) -> [Chat] { cluster.chats.compactMap { byID[$0] } }
 
-    func isOnABoard(_ chat: String) -> Bool { store.boards.contains { $0.chats.contains(chat) } }
+    func isOnACluster(_ chat: String) -> Bool { store.clusters.contains { $0.chats.contains(chat) } }
 
     var web: Bool {
         get { store.web }
@@ -315,7 +320,7 @@ final class Library: ObservableObject, WebBackend {
 
     // MARK: The PC page
 
-    func boardChat(_ id: String) -> Chat? { isOnABoard(id) ? byID[id] : nil }
+    func clusterChat(_ id: String) -> Chat? { isOnACluster(id) ? byID[id] : nil }
 
     func messages(of chat: Chat, before: String?) async -> (messages: [MessageItem], more: Bool, cursor: String?)? {
         let reader = self.reader, names = self.names
@@ -327,7 +332,7 @@ final class Library: ObservableObject, WebBackend {
 
     func attachment(_ id: Int64, range: String?) async -> WebResponse {
         let reader = self.reader
-        let allowed = Set(store.boards.flatMap(\.chats).compactMap { byID[$0] }.flatMap(\.rowids))
+        let allowed = Set(store.clusters.flatMap(\.chats).compactMap { byID[$0] }.flatMap(\.rowids))
         let convert = audioConverter
         return await Task.detached { () -> WebResponse in
             guard let file = try? reader.attachment(id) else { return .text(404, "No such attachment") }

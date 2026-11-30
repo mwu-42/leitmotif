@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// `leitmotif __snapshot <file.png> [boards|settings|add:<n>|chat:<n>] [dark] [contacts]`: draws the window (or
+/// `leitmotif __snapshot <file.png> [clusters|settings|add:<n>|chat:<n>|notch|notch-open] [dark] [contacts]`: draws the window (or
 /// a sheet) into a picture without showing anything: no Dock icon, no window on screen, nothing brought
 /// forward. Only with a scratch `LEITMOTIF_HOME` and a synthetic `LEITMOTIF_CHATDB` (make one with
 /// `build/test/leitmotif-tests --demo`). Never asks for Contacts or sends anything.
@@ -12,7 +12,7 @@ enum Picture {
             FileHandle.standardError.write(Data("leitmotif: __snapshot needs a scratch LEITMOTIF_HOME and LEITMOTIF_CHATDB, and a file\n".utf8))
             return 2
         }
-        let mode = arguments.dropFirst().first { !["dark", "contacts"].contains($0) } ?? "boards"
+        let mode = arguments.dropFirst().first { !["dark", "contacts"].contains($0) } ?? "clusters"
         return MainActor.assumeIsolated {
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
@@ -32,12 +32,22 @@ enum Picture {
                 size = NSSize(width: 460, height: 560)
             case let add where add.hasPrefix("add:"):
                 let index = Int(add.dropFirst(4)) ?? 0
-                guard library.store.boards.indices.contains(index) else { return 2 }
-                root = AnyView(AddChats(model: model, library: library, boardID: library.store.boards[index].id))
+                guard library.store.clusters.indices.contains(index) else { return 2 }
+                root = AnyView(AddChats(model: model, library: library, clusterID: library.store.clusters[index].id))
                 size = NSSize(width: 440, height: 540)
-            case "panel":
-                root = AnyView(PanelView(model: model, library: library))
-                size = NSSize(width: PanelController.width, height: 600)
+            case "notch", "notch-open":
+                // The notch on a stand-in for Messages' window's edge (its glass needs something behind it).
+                let notch = NotchModel()
+                notch.isOpen = mode == "notch-open"
+                let tab = notch.isOpen ? Notch.open : Notch.tab
+                size = NSSize(width: tab.width + 160, height: tab.height + 120)
+                root = AnyView(HStack(spacing: 0) {
+                    VStack { NotchView(notch: notch, model: model, library: library, glass: false).frame(width: tab.width, height: tab.height); Spacer() }
+                        .padding(.top, 52)
+                    Rectangle().fill(Color(nsColor: .windowBackgroundColor)).overlay(alignment: .topLeading) {
+                        Text("Messages").font(.system(size: 13, weight: .semibold)).padding(16)
+                    }
+                }.background(LinearGradient(colors: [.indigo.opacity(0.55), .teal.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)))
             case let one where one.hasPrefix("chat:"):
                 let index = Int(one.dropFirst(5)) ?? 0
                 guard library.chats.indices.contains(index) else { return 2 }

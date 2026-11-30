@@ -34,3 +34,20 @@ with it; if it's done, change what entry 1 made:
 The snapshot's format and the command's output are unchanged.
 
 When it's taken in, write `2` into `~/Oyl/.leitmotif-sync`.
+
+## 3 · 2026-11-30 · boards are clusters now: the file, the command and the keys
+
+The owner renamed boards to clusters, all the way through. `docs/oyl-integration.md` is up to date with it.
+
+- **The file** is `~/Library/Application Support/leitmotif/clusters.json` (it was `boards.json`, which leitmotif
+  now removes).
+- **The command** is `leitmotif clusters --json`. `leitmotif boards --json` still prints the same, for now; use
+  `clusters`.
+- **The JSON:** the top-level `boards` array is now `clusters`. Each entry is the same as before (`id`, `name`,
+  `unread`, `changed`, `incoming`, `chats`), and so are the chats in it. Ids didn't change.
+- **In Oyl's words:** say "clusters" wherever Oyl shows them ("cluster badges", the sound row's "Messages sound:
+  <cluster>").
+- Oyl hadn't taken in entries 1 or 2 when this was written. If that's still so, take in 1 to 3 together from the
+  integration document, which already says clusters. If Oyl did take them in, rename what it reads.
+
+When it's taken in, write `3` into `~/Oyl/.leitmotif-sync`.

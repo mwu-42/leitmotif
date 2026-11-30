@@ -1,7 +1,7 @@
 # leitmotif
 
 The owner's own Messages app: their iMessages on their Mac and their Windows PC, organised into
-**boards** (named groupings of chats, shown side by side, each chat marked when it has new messages).
+**clusters** (named groupings of chats, shown side by side, each chat marked when it has new messages).
 It reads Messages' own database and sends through Messages itself, as BlueBubbles does, without any
 Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way toyl is.
 
@@ -18,8 +18,8 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 ```bash
 # the window, drawn offscreen from a made-up world (no Dock icon, no window, no Contacts, no sending):
 ./test.sh && export LEITMOTIF_HOME=/tmp/lm LEITMOTIF_CHATDB=/tmp/lm/chat.db
-build/test/leitmotif-tests --demo          # a synthetic chat.db and three boards in /tmp/lm
-leitmotif __snapshot /tmp/b.png [boards|settings|add:<n>|chat:<n>|panel] [dark] [contacts]
+build/test/leitmotif-tests --demo          # a synthetic chat.db and three clusters in /tmp/lm
+leitmotif __snapshot /tmp/b.png [clusters|settings|add:<n>|chat:<n>|notch|notch-open] [dark] [contacts]
 leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real server on 127.0.0.1, a web view paired through the real route
 ```
 
@@ -33,8 +33,12 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
 - **Never open, relaunch or activate leitmotif yourself** (no `open`, no `osascript … activate`, no running
   the app binary without a subcommand). Ask the owner first. Check the look offscreen with `__snapshot`
   and the logic with `./test.sh`.
-- **Never run `leitmotif boards` (or read `boards.json` or `leitmotif.json`) without a scratch
+- **Never run `leitmotif clusters` (or read `clusters.json` or `leitmotif.json`) without a scratch
   `LEITMOTIF_HOME`**: the real ones hold the owner's contacts' names.
+- The notch's Liquid Glass can't be drawn offscreen (`__snapshot notch` shows a plain material in its
+  place); its look on glass is checked on screen only, by the owner.
+- They were called boards before: `leitmotif boards` is still an alias, and leitmotif.json's old `boards` key
+  is read as clusters.
 - SwiftUI: write `@Local`, not `@State` (in the macOS 26 SDK `@State` is a macro whose plugin only ships with
   Xcode). Use a plain `VStack` in lists, not `LazyVStack`, which can freeze on macOS 26 (toyl's finding).
 
@@ -43,12 +47,12 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
 - `Sources/Core` (no AppKit; what the tests build):
   - `Messages.swift`: reads `chat.db` read-only, each call opening and closing it; `TypedStream.swift`
     reads `attributedBody`; `Names.swift` matches numbers to contacts and names chats.
-  - `Library.swift`: the model the app, the PC page and the tests share: boards, chats, sending, the snapshot.
-  - `Store.swift` (`leitmotif.json`, paths, ids), `Snapshot.swift` (`boards.json`, what Oyl reads).
+  - `Library.swift`: the model the app, the PC page and the tests share: clusters, chats, sending, the snapshot.
+  - `Store.swift` (`leitmotif.json`, paths, ids), `Snapshot.swift` (`clusters.json`, what Oyl reads).
   - `Sender.swift` (AppleScript plans, with `DryRun`), `Web.swift` + `WebRoutes.swift` + `Page.swift`
     (the PC page), `Attachments.swift`.
-- `Sources/App`: the window (`Views.swift`), the reply sheet (`ChatView.swift`), the panel beside Messages (`Panel.swift`), the PC page's server (`WebController.swift`), `App.swift`, `Osascript.swift` (the real runner), `Picture.swift` and `WebPicture.swift` (offscreen pictures).
-- `Sources/CLI`: `leitmotif boards [--json]`.
+- `Sources/App`: the window (`Views.swift`), the reply sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`), the PC page's server (`WebController.swift`), `App.swift`, `Osascript.swift` (the real runner), `Picture.swift` and `WebPicture.swift` (offscreen pictures).
+- `Sources/CLI`: `leitmotif clusters [--json]`.
 - `Tests/`: `Synthetic.swift` makes the made-up `chat.db`; `Tests.swift` holds the checks.
 
 ## Rules
@@ -94,7 +98,7 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
 ## Oyl
 
 Oyl reads leitmotif's snapshot (see `docs/oyl-integration.md`). **Every change to that surface**
-(the snapshot file's format, `leitmotif boards --json`'s output, ports, the pairing code) gets a new
+(the snapshot file's format, `leitmotif clusters --json`'s output, ports, the pairing code) gets a new
 numbered entry in `docs/oyl-changes.md` in the same commit: what changed and what Oyl should do.
 Entries are never renumbered or rewritten; a correction is a new entry. Keep
 `docs/oyl-integration.md` true too. Never edit `~/Oyl` from here.

@@ -1,25 +1,29 @@
 import AppKit
 import SwiftUI
 
-/// The boards beside Apple's Messages window, following it: shown while Messages is the app in front,
-/// beside its window (to the right, or the left when there's no room), and gone otherwise. Messages'
-/// window is found in the window list, whose frames need no permission (only titles would). A
-/// non-activating panel, so clicking a chat in it leaves Messages in front and opens the chat there.
+/// leitmotif's notch on Messages' window: a small glass tab flush against the window's left edge, near
+/// its top, in Messages' own glass, shown while Messages is the app in front. Pointing at it opens it
+/// into a drawer of the clusters, each a group of round faces as Messages shows pinned conversations;
+/// it folds away again when the pointer leaves (or stays open, once clicked, till it's clicked shut).
+/// Messages' window comes from the window list, whose frames need no permission. A non-activating
+/// panel, so using it leaves Messages in front.
 @MainActor
 final class PanelController {
     static let messages = "com.apple.MobileSMS"
-    static let width: CGFloat = 250
-    static let gap: CGFloat = 8
 
     private let library: Library
     private let model: AppModel
+    let notch = NotchModel()
     private var panel: NSPanel?
     private var following: Timer?
     private var observers: [Any] = []
+    /// When the pointer left the open drawer (it folds a moment later).
+    private var leftAt: Date?
 
     init(library: Library, model: AppModel) {
         self.library = library
         self.model = model
+        notch.toggled = { [weak self] in self?.toggle() }
     }
 
     func start() {
@@ -33,14 +37,14 @@ final class PanelController {
         update()
     }
 
-    /// Following Messages while it's in front (ten times a second, as its window may be dragged), and
-    /// still otherwise.
+    /// Following Messages while it's in front (ten times a second: its window may be dragged, and the
+    /// pointer may come to the tab), and still otherwise.
     func update() {
         let front = NSWorkspace.shared.frontmostApplication
         guard library.panel, front?.bundleIdentifier == Self.messages, let pid = front?.processIdentifier else {
             following?.invalidate()
             following = nil
-            panel?.orderOut(nil)
+            hide()
             return
         }
         if following == nil {
@@ -52,33 +56,78 @@ final class PanelController {
         follow(pid)
     }
 
-    private func follow(_ pid: pid_t) {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid, let window = Self.messagesWindow(pid) else {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { update() } else { panel?.orderOut(nil) }
-            return
+    private func hide() {
+        panel?.orderOut(nil)
+        notch.isOpen = false
+        notch.stays = false
+        leftAt = nil
+    }
+
+    private func toggle() {
+        notch.stays = !notch.isOpen || !notch.stays
+        notch.isOpen = notch.stays
+        leftAt = nil
+        if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier { follow(pid, animated: true) }
+    }
+
+    private func follow(_ pid: pid_t, animated: Bool = false) {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return update() }
+        guard let window = Self.messagesWindow(pid) else { return hide() }
+        let screens = NSScreen.screens.map(\.frame)
+        guard let tab = Notch.place(beside: window, screens: screens, open: false) else { return hide() }
+        let open = Notch.place(beside: window, screens: screens, open: true)
+        // Opened by pointing at the tab; folded a moment after the pointer leaves (unless clicked open).
+        let pointer = NSEvent.mouseLocation
+        var animate = animated
+        if !notch.isOpen, tab.frame.contains(pointer), open != nil {
+            notch.isOpen = true
+            animate = true
+        } else if notch.isOpen, !notch.stays, let open {
+            if open.frame.insetBy(dx: -10, dy: -10).contains(pointer) || tab.frame.contains(pointer) {
+                leftAt = nil
+            } else if let leftAt {
+                if Date().timeIntervalSince(leftAt) > 0.45 {
+                    notch.isOpen = false
+                    self.leftAt = nil
+                    animate = true
+                }
+            } else {
+                leftAt = Date()
+            }
         }
-        guard let frame = Beside.place(width: Self.width, gap: Self.gap, beside: window, screens: NSScreen.screens.map(\.visibleFrame)) else {
-            panel?.orderOut(nil)
-            return
-        }
+        let place = notch.isOpen ? (open ?? tab) : tab
+        if notch.inside != place.inside { notch.inside = place.inside }
         let panel = self.panel ?? make()
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        if panel.frame != place.frame {
+            if animate {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.2
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    panel.animator().setFrame(place.frame, display: true)
+                } completionHandler: { panel.invalidateShadow() }
+            } else {
+                panel.setFrame(place.frame, display: true)
+                panel.invalidateShadow()
+            }
+        }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
     private func make() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 400),
-                            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .utilityWindow], backing: .buffered, defer: false)
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { panel.standardWindowButton(button)?.isHidden = true }
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Notch.tab), styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.isMovable = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: PanelView(model: model, library: library))
+        let host = NSHostingView(rootView: NotchView(notch: notch, model: model, library: library))
+        host.sizingOptions = []
+        panel.contentView = host
         self.panel = panel
         return panel
     }
@@ -101,77 +150,190 @@ final class PanelController {
     }
 }
 
-/// The boards, one under another, small enough to sit beside Messages.
-struct PanelView: View {
+/// Whether the notch is open, and which side of it meets Messages' window.
+@MainActor
+final class NotchModel: ObservableObject {
+    @Published var isOpen = false
+    /// Clicked open: stays till it's clicked shut.
+    @Published var stays = false
+    /// Inside Messages' window (no room to its left): it meets the window on its left, not its right.
+    @Published var inside = false
+    var toggled: () -> Void = {}
+}
+
+/// The notch: the tab, or the drawer of clusters, in glass, square where it meets Messages' window.
+struct NotchView: View {
+    @ObservedObject var notch: NotchModel
+    @ObservedObject var model: AppModel
+    @ObservedObject var library: Library
+    /// Messages' Liquid Glass (on screen); a plain material when drawn offscreen, where glass can't be.
+    var glass = true
+
+    var shape: UnevenRoundedRectangle {
+        let r: CGFloat = notch.isOpen ? 18 : 13
+        return notch.inside
+            ? UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: r, topTrailingRadius: r)
+            : UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: 0, topTrailingRadius: 0)
+    }
+
+    var body: some View {
+        ZStack(alignment: notch.inside ? .topLeading : .topTrailing) {
+            if notch.isOpen {
+                Drawer(notch: notch, model: model, library: library)
+                    .frame(width: Notch.open.width)
+                    .transition(.opacity)
+            } else {
+                Tab(notch: notch, library: library)
+                    .frame(width: Notch.tab.width, height: Notch.tab.height)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: notch.inside ? .topLeading : .topTrailing)
+        .clipShape(shape)
+        .modifier(Surface(glass: glass, shape: shape))
+        .animation(.easeOut(duration: 0.15), value: notch.isOpen)
+    }
+
+    struct Surface: ViewModifier {
+        let glass: Bool
+        let shape: UnevenRoundedRectangle
+
+        func body(content: Content) -> some View {
+            if glass { content.glassEffect(.regular, in: shape) } else { content.background(.regularMaterial, in: shape) }
+        }
+    }
+}
+
+/// The folded notch: leitmotif's mark, and how many new messages are in the clusters.
+struct Tab: View {
+    @ObservedObject var notch: NotchModel
+    @ObservedObject var library: Library
+
+    var body: some View {
+        let unread = library.readable ? library.unreadOnClusters : 0
+        VStack(spacing: 3) {
+            Image(systemName: "circle.grid.2x2.fill")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.55))
+            if unread > 0 {
+                Text(unread > 99 ? "99+" : "\(unread)")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+                    .foregroundStyle(Theme.unread)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { notch.toggled() }
+        .help(unread > 0 ? "leitmotif: \(unread) new" : "leitmotif")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(unread > 0 ? "leitmotif, \(unread) new" : "leitmotif")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { notch.toggled() }
+    }
+}
+
+/// The open notch: each cluster's chats as round faces, as Messages shows pinned conversations.
+struct Drawer: View {
+    @ObservedObject var notch: NotchModel
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("leitmotif").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Text("leitmotif").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.55))
                 Spacer()
-                Button { model.showBoards() } label: { Image(systemName: "rectangle.split.3x1") }
-                    .buttonStyle(.borderless).help("Show the boards' window").accessibilityLabel("Show the boards' window")
+                Button { model.showClusters() } label: { Image(systemName: "rectangle.split.3x1") }
+                    .help("Show the clusters' window").accessibilityLabel("Show the clusters' window")
+                Button { notch.toggled() } label: { Image(systemName: notch.stays ? "pin.fill" : "pin") }
+                    .help(notch.stays ? "Unpin: fold when the pointer leaves" : "Keep it open").accessibilityLabel(notch.stays ? "Unpin" : "Keep open")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 18) {
                     if !library.readable {
                         Text("leitmotif can't read Messages yet: it needs Full Disk Access.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
-                    if library.store.boards.isEmpty {
-                        Text("No boards yet. Make one in leitmotif's window.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    if library.store.clusters.isEmpty {
+                        Text("No clusters yet. Make one in leitmotif's window.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
-                    ForEach(library.store.boards) { board in
-                        let chats = library.chats(on: board)
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack {
-                                Text(board.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                                Spacer()
-                                let unread = chats.reduce(0) { $0 + $1.unread }
-                                if unread > 0 { Count(unread) }
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.bottom, 2)
-                            ForEach(chats) { chat in PanelRow(model: model, chat: chat) }
-                        }
-                    }
+                    ForEach(library.store.clusters) { cluster in ClusterFaces(model: model, library: library, cluster: cluster) }
                 }
-                .padding(.horizontal, 6)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 16)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(.regularMaterial)
     }
 }
 
-struct PanelRow: View {
+/// One cluster: its name, and its chats as faces, three to a row.
+struct ClusterFaces: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var library: Library
+    let cluster: Cluster
+
+    var body: some View {
+        let chats = library.chats(on: cluster)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(cluster.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                Spacer()
+                let unread = chats.reduce(0) { $0 + $1.unread }
+                if unread > 0 { Count(unread) }
+            }
+            .padding(.horizontal, 4)
+            if chats.isEmpty {
+                Text("No chats in it yet.").font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 4)
+            }
+            // Plain rows, not a lazy grid (lazy stacks can freeze on macOS 26).
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(stride(from: 0, to: chats.count, by: 3)), id: \.self) { start in
+                    HStack(alignment: .top, spacing: 6) {
+                        ForEach(chats[start..<min(start + 3, chats.count)]) { chat in Face(model: model, chat: chat) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A chat as a pinned conversation: a round face (the person's initials, or a group's), its new
+/// messages' count on it, and its name below.
+struct Face: View {
     @ObservedObject var model: AppModel
     let chat: Chat
     @Local private var hovering = false
 
+    static let size: CGFloat = 54
+
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(chat.unread > 0 ? Theme.unread : .clear).frame(width: 7, height: 7)
-            Text(chat.name).font(.system(size: 12, weight: chat.unread > 0 ? .semibold : .regular)).lineLimit(1)
-            Spacer(minLength: 4)
-            if chat.unread > 0 { Count(chat.unread) }
+        VStack(spacing: 5) {
+            ZStack(alignment: .topTrailing) {
+                Monogram(chat: chat).frame(width: Self.size, height: Self.size)
+                if chat.unread > 0 {
+                    Count(chat.unread).overlay(Capsule().strokeBorder(.background, lineWidth: 2)).offset(x: 4, y: -2)
+                }
+            }
+            Text(chat.name)
+                .font(.system(size: 11, weight: chat.unread > 0 ? .semibold : .regular))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: 80)
         }
-        .padding(.horizontal, 6)
-        .frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.primary.opacity(0.07) : .clear))
+        .padding(.vertical, 6)
+        .frame(width: 84)
+        .background(RoundedRectangle(cornerRadius: 12).fill(hovering ? Color.primary.opacity(0.07) : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { model.open(chat) }
-        .help("Open in Messages")
+        .help(chat.unread > 0 ? "\(chat.name): \(chat.unread) new" : chat.name)
         .contextMenu {
             Button("Open in Messages") { model.open(chat) }
             Button("Reply in leitmotif…") {
-                model.showBoards()
+                model.showClusters()
                 model.sheet = .chat(chat.id)
             }
         }
@@ -179,5 +341,29 @@ struct PanelRow: View {
         .accessibilityLabel(chat.name + (chat.unread > 0 ? ", \(chat.unread) new" : ""))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.open(chat) }
+    }
+}
+
+/// Messages' face for someone without a picture: their initials, white on grey.
+struct Monogram: View {
+    let chat: Chat
+
+    var initials: String? {
+        let words = chat.name.split(separator: " ").filter { $0.first?.isLetter == true }
+        guard let first = words.first?.first else { return nil }
+        let second = chat.isGroup ? nil : words.dropFirst().last?.first
+        return (String(first) + (second.map(String.init) ?? "")).uppercased()
+    }
+
+    var body: some View {
+        ZStack {
+            Circle().fill(LinearGradient(colors: [Color(red: 0.66, green: 0.68, blue: 0.72), Color(red: 0.52, green: 0.54, blue: 0.58)],
+                                         startPoint: .top, endPoint: .bottom))
+            if let initials, !(chat.isGroup && chat.displayName == nil) {
+                Text(initials).font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+            } else {
+                Image(systemName: chat.isGroup ? "person.2.fill" : "person.fill").font(.system(size: 20)).foregroundStyle(.white.opacity(0.95))
+            }
+        }
     }
 }

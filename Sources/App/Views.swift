@@ -5,7 +5,7 @@ import SwiftUI
 /// ships with Xcode, and leitmotif's built with the command line tools alone (toyl's way round it).
 typealias Local<Value> = SwiftUI.State<Value>
 
-/// The window: the boards side by side, each chat on them marked when it has new messages.
+/// The window: the clusters side by side, each chat on them marked when it has new messages.
 struct RootView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
@@ -17,7 +17,7 @@ struct RootView: View {
             switch library.state {
             case .notPermitted: AccessBanner(model: model, library: library)
             case let .unexpected(why): Banner(symbol: "exclamationmark.triangle", title: "leitmotif couldn't make sense of Messages' database",
-                                              detail: "Your boards are kept. (\(why))") { EmptyView() }
+                                              detail: "Your clusters are kept. (\(why))") { EmptyView() }
             default: EmptyView()
             }
             if library.readable, model.contacts == .notDetermined, !contactsLater {
@@ -27,17 +27,17 @@ struct RootView: View {
                     Button("Not now") { contactsLater = true }
                 }
             }
-            if library.store.boards.isEmpty {
-                NoBoards(model: model, library: library)
+            if library.store.clusters.isEmpty {
+                NoClusters(model: model, library: library)
             } else {
-                BoardsView(model: model, library: library)
+                ClustersView(model: model, library: library)
             }
         }
         .frame(minWidth: 420, minHeight: 320)
         .background(Theme.window)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case let .addChats(board): AddChats(model: model, library: library, boardID: board)
+            case let .addChats(cluster): AddChats(model: model, library: library, clusterID: cluster)
             case .settings: SettingsView(model: model, library: library)
             case let .chat(chat): ChatView(model: model, library: library, chatID: chat)
             }
@@ -59,13 +59,13 @@ struct TopBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Text("leitmotif").font(.system(size: 13, weight: .semibold))
-            let unread = library.unreadOnBoards
+            let unread = library.unreadOnClusters
             if unread > 0, library.readable { Text("\(unread) new").font(.system(size: 12)).foregroundStyle(.secondary) }
             Spacer()
             Button {
-                model.renaming = library.addBoard(named: "")
-            } label: { Label("New board", systemImage: "plus") }
-            .help("Make a board: a group of chats, named as you like")
+                model.renaming = library.addCluster(named: "")
+            } label: { Label("New cluster", systemImage: "plus") }
+            .help("Make a cluster: a group of chats, named as you like")
             Button { model.sheet = .settings } label: { Image(systemName: "gearshape") }
                 .help("Settings: Messages, Contacts, your PC")
                 .accessibilityLabel("Settings")
@@ -109,38 +109,38 @@ struct AccessBanner: View {
         Banner(symbol: "lock", title: "leitmotif can't read your messages yet",
                detail: "It reads Messages' own database on this Mac (only reads it), and macOS keeps that behind Full Disk Access. "
                    + "Turn leitmotif on in Privacy & Security, Full Disk Access, then quit and reopen leitmotif (macOS lets it in only from its next start). "
-                   + "Until then your boards are kept, but their chats can't be shown.") {
+                   + "Until then your clusters are kept, but their chats can't be shown.") {
             Button("Open Full Disk Access") { model.openFullDiskAccess() }
             Button("Quit and Reopen") { model.reopen() }
         }
     }
 }
 
-struct NoBoards: View {
+struct NoClusters: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
 
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "rectangle.split.3x1").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
-            Text("No boards yet").font(.system(size: 15, weight: .semibold))
-            Text("A board is a group of chats you name: School, Family. Each chat on it shows when it has new messages.")
+            Text("No clusters yet").font(.system(size: 15, weight: .semibold))
+            Text("A cluster is a group of chats you name: School, Family. Each chat in it shows when it has new messages.")
                 .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 320)
-            Button("New board") { model.renaming = library.addBoard(named: "") }.controlSize(.large).padding(.top, 4)
+            Button("New cluster") { model.renaming = library.addCluster(named: "") }.controlSize(.large).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-struct BoardsView: View {
+struct ClustersView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 12) {
-                ForEach(Array(library.store.boards.enumerated()), id: \.element.id) { index, board in
-                    BoardColumn(model: model, library: library, board: board, index: index)
+                ForEach(Array(library.store.clusters.enumerated()), id: \.element.id) { index, cluster in
+                    ClusterColumn(model: model, library: library, cluster: cluster, index: index)
                 }
             }
             .padding([.horizontal, .bottom], 16)
@@ -150,17 +150,17 @@ struct BoardsView: View {
     }
 }
 
-struct BoardColumn: View {
+struct ClusterColumn: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
-    let board: Board
+    let cluster: Cluster
     let index: Int
     @Local private var draft = ""
     @Local private var deleting = false
     @Local private var dropping = false
     @FocusState private var naming: Bool
 
-    var chats: [Chat] { library.chats(on: board) }
+    var chats: [Chat] { library.chats(on: cluster) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -168,12 +168,12 @@ struct BoardColumn: View {
             Divider().opacity(0.5)
             ScrollView(.vertical) {
                 VStack(spacing: 1) {
-                    ForEach(chats) { chat in ChatRow(model: model, library: library, chat: chat, board: board) }
+                    ForEach(chats) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster) }
                     if chats.isEmpty {
-                        Text(board.chats.isEmpty ? "No chats on this board yet." : library.readable ? "Its chats are gone from Messages." : "Its chats show once leitmotif can read Messages.")
+                        Text(cluster.chats.isEmpty ? "No chats in this cluster yet." : library.readable ? "Its chats are gone from Messages." : "Its chats show once leitmotif can read Messages.")
                             .font(.system(size: 12)).foregroundStyle(.secondary).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Button { model.sheet = .addChats(board: board.id) } label: {
+                    Button { model.sheet = .addChats(cluster: cluster.id) } label: {
                         Label("Add chats", systemImage: "plus").font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.borderless)
@@ -190,26 +190,26 @@ struct BoardColumn: View {
         .dropDestination(for: String.self) { items, _ in
             var moved = false
             for item in items {
-                // Only a chat dragged off one of the boards ("board|chat"), and not onto its own board.
+                // Only a chat dragged off one of the clusters ("cluster|chat"), and not onto its own cluster.
                 let parts = item.split(separator: "|").map(String.init)
-                guard parts.count == 2, parts[0] != board.id, library.store.boards.contains(where: { $0.id == parts[0] && $0.chats.contains(parts[1]) })
+                guard parts.count == 2, parts[0] != cluster.id, library.store.clusters.contains(where: { $0.id == parts[0] && $0.chats.contains(parts[1]) })
                 else { continue }
-                library.move(chat: parts[1], from: parts[0], to: board.id)
+                library.move(chat: parts[1], from: parts[0], to: cluster.id)
                 moved = true
             }
             return moved
         } isTargeted: { dropping = $0 }
-        .confirmationDialog("Delete the board “\(board.name)”?", isPresented: $deleting) {
-            Button("Delete board", role: .destructive) { library.delete(board: board.id) }
+        .confirmationDialog("Delete the cluster “\(cluster.name)”?", isPresented: $deleting) {
+            Button("Delete cluster", role: .destructive) { library.delete(cluster: cluster.id) }
         } message: { Text("Its chats stay in Messages.") }
-        .onAppear { if model.renaming == board.id { startRenaming() } }
-        .onChange(of: model.renaming) { _, now in if now == board.id { startRenaming() } }
+        .onAppear { if model.renaming == cluster.id { startRenaming() } }
+        .onChange(of: model.renaming) { _, now in if now == cluster.id { startRenaming() } }
     }
 
     private var header: some View {
         HStack(spacing: 6) {
-            if model.renaming == board.id {
-                TextField("Board name", text: $draft)
+            if model.renaming == cluster.id {
+                TextField("Cluster name", text: $draft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13, weight: .semibold))
                     .focused($naming)
@@ -217,39 +217,39 @@ struct BoardColumn: View {
                     .onExitCommand { model.renaming = nil }
                     .onChange(of: naming) { _, focused in if !focused { finishRenaming() } }
             } else {
-                Text(board.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    .onTapGesture(count: 2) { model.renaming = board.id }
+                Text(cluster.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    .onTapGesture(count: 2) { model.renaming = cluster.id }
                     .help("Double-click to rename")
             }
             Spacer(minLength: 4)
             let unread = chats.reduce(0) { $0 + $1.unread }
             if unread > 0 { Count(unread) }
             Menu {
-                Button("Add chats…") { model.sheet = .addChats(board: board.id) }
-                Button("Rename") { model.renaming = board.id }
+                Button("Add chats…") { model.sheet = .addChats(cluster: cluster.id) }
+                Button("Rename") { model.renaming = cluster.id }
                 Divider()
-                Button("Move left") { library.move(board: board.id, to: index - 1) }.disabled(index == 0)
-                Button("Move right") { library.move(board: board.id, to: index + 1) }.disabled(index == library.store.boards.count - 1)
+                Button("Move left") { library.move(cluster: cluster.id, to: index - 1) }.disabled(index == 0)
+                Button("Move right") { library.move(cluster: cluster.id, to: index + 1) }.disabled(index == library.store.clusters.count - 1)
                 Divider()
-                Button("Delete board…", role: .destructive) { deleting = true }
+                Button("Delete cluster…", role: .destructive) { deleting = true }
             } label: { Image(systemName: "ellipsis") }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("\(board.name) options")
+            .accessibilityLabel("\(cluster.name) options")
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
     }
 
     private func startRenaming() {
-        draft = board.name
+        draft = cluster.name
         DispatchQueue.main.async { naming = true }
     }
 
     private func finishRenaming() {
-        guard model.renaming == board.id else { return }
-        library.rename(board: board.id, to: draft)
+        guard model.renaming == cluster.id else { return }
+        library.rename(cluster: cluster.id, to: draft)
         model.renaming = nil
     }
 }
@@ -273,7 +273,7 @@ struct ChatRow: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
     let chat: Chat
-    let board: Board
+    let cluster: Cluster
     @Local private var hovering = false
 
     var body: some View {
@@ -291,21 +291,21 @@ struct ChatRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { model.open(chat) }
-        .draggable(board.id + "|" + chat.id)
+        .draggable(cluster.id + "|" + chat.id)
         .help(chat.unread > 0 ? "\(chat.unread) new: click to open in Messages" : "Click to open in Messages")
         .contextMenu {
             Button("Reply here…") { model.sheet = .chat(chat.id) }
             Button("Open in Messages") { model.open(chat) }
-            let others = library.store.boards.filter { $0.id != board.id }
+            let others = library.store.clusters.filter { $0.id != cluster.id }
             if !others.isEmpty {
                 Menu("Move to") {
                     ForEach(others) { other in
-                        Button(other.name) { library.move(chat: chat.id, from: board.id, to: other.id) }
+                        Button(other.name) { library.move(chat: chat.id, from: cluster.id, to: other.id) }
                     }
                 }
             }
             Divider()
-            Button("Remove from board") { library.remove(chat: chat.id, from: board.id) }
+            Button("Remove from cluster") { library.remove(chat: chat.id, from: cluster.id) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(chat.name + (chat.unread > 0 ? ", \(chat.unread) new" : ""))
@@ -324,15 +324,15 @@ enum When {
     }
 }
 
-/// Choosing which chats are on a board: every chat in Messages, the most recent first.
+/// Choosing which chats are on a cluster: every chat in Messages, the most recent first.
 struct AddChats: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
-    let boardID: String
+    let clusterID: String
     @Local private var query = ""
     @Environment(\.dismiss) private var dismiss
 
-    var board: Board? { library.store.boards.first { $0.id == boardID } }
+    var cluster: Cluster? { library.store.clusters.first { $0.id == clusterID } }
 
     var found: [Chat] {
         let words = query.lowercased().split(separator: " ")
@@ -346,7 +346,7 @@ struct AddChats: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Chats on \(board?.name ?? "the board")").font(.headline)
+                Text("Chats in \(cluster?.name ?? "the cluster")").font(.headline)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
@@ -355,7 +355,7 @@ struct AddChats: View {
                 Text("leitmotif can't read Messages yet, so there are no chats to choose from.").font(.system(size: 12)).foregroundStyle(.secondary)
             }
             List(found) { chat in
-                let on = board?.chats.contains(chat.id) ?? false
+                let on = cluster?.chats.contains(chat.id) ?? false
                 HStack(spacing: 8) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accentColor : .secondary)
                     Text(chat.name).lineLimit(1)
@@ -364,7 +364,7 @@ struct AddChats: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    if on { library.remove(chat: chat.id, from: boardID) } else { library.add(chat: chat.id, to: boardID) }
+                    if on { library.remove(chat: chat.id, from: clusterID) } else { library.add(chat: chat.id, to: clusterID) }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
@@ -413,8 +413,8 @@ struct SettingsView: View {
                     Button("Open Contacts settings") { model.openContactsSettings() }
                 }
             }
-            Section(title: "Beside Messages") {
-                Toggle("Show the boards beside Messages' window while it's in front", isOn: Binding(get: { library.panel }, set: {
+            Section(title: "On Messages") {
+                Toggle("Show the clusters in a tab on Messages' window while it's in front", isOn: Binding(get: { library.panel }, set: {
                     library.panel = $0
                     model.panelChanged()
                 }))
@@ -429,13 +429,13 @@ struct SettingsView: View {
         .frame(minHeight: 300)
     }
 
-    /// Serving the boards to the owner's PC, over their tailnet.
+    /// Serving the clusters to the owner's PC, over their tailnet.
     struct PCSection: View {
         @ObservedObject var web: WebController
 
         var body: some View {
             Section(title: "Your PC") {
-                Toggle("Show your boards on your PC, in a browser", isOn: Binding(get: { web.isOn }, set: { web.isOn = $0 }))
+                Toggle("Show your clusters on your PC, in a browser", isOn: Binding(get: { web.isOn }, set: { web.isOn = $0 }))
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12))
                 Text("Only your own devices on Tailscale can reach it, and only a browser you've paired here. Your messages go nowhere else.")

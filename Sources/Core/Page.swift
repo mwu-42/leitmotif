@@ -1,6 +1,6 @@
 import Foundation
 
-/// The PC's page: the boards side by side, a chat's messages beside them, and a box to send from. Its
+/// The PC's page: the clusters side by side, a chat's messages beside them, and a box to send from. Its
 /// script is `/app.js` (the page's policy runs no inline script). Message text is only ever set as
 /// text, never as HTML.
 enum Page {
@@ -32,15 +32,15 @@ header h1 { font-size: 16px; margin: 0; font-weight: 600; }
 #status { color: var(--dim); font-size: 12px; margin-left: auto; }
 #note { padding: 8px 16px; color: var(--warn); display: none; border-bottom: 1px solid var(--line); }
 main { flex: 1; display: flex; min-height: 0; }
-#boards { flex: 1; display: flex; gap: 12px; padding: 12px; overflow-x: auto; align-items: flex-start; min-width: 0; }
-.board { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: 250px; flex: 0 0 250px; max-height: 100%; display: flex; flex-direction: column; }
-.board h2 { font-size: 13px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
-.board h2 .count { color: var(--accent); }
-.board ul { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
-.board li button { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
-.board li button:hover, .board li button:focus-visible { background: var(--bg); }
-.board li button.open { background: var(--accent); color: #fff; }
-.board li button.open .when { color: #ffffffcc; }
+#clusters { flex: 1; display: flex; gap: 12px; padding: 12px; overflow-x: auto; align-items: flex-start; min-width: 0; }
+.cluster { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: 250px; flex: 0 0 250px; max-height: 100%; display: flex; flex-direction: column; }
+.cluster h2 { font-size: 13px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+.cluster h2 .count { color: var(--accent); }
+.cluster ul { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
+.cluster li button { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+.cluster li button:hover, .cluster li button:focus-visible { background: var(--bg); }
+.cluster li button.open { background: var(--accent); color: #fff; }
+.cluster li button.open .when { color: #ffffffcc; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
 .unread .dot { background: var(--dot); }
 .unread .name { font-weight: 600; }
@@ -91,7 +91,7 @@ button.plain:disabled { opacity: .4; cursor: default; }
   <div class="err" id="pair-err" role="alert"></div>
 </section>
 <main id="app" hidden>
-  <div id="boards" aria-label="Boards"></div>
+  <div id="clusters" aria-label="Clusters"></div>
   <section id="chat" aria-label="Chat">
     <div class="top"><h2 id="chat-name"></h2><button class="plain" id="close" type="button">Close</button></div>
     <div id="messages" aria-live="polite"></div>
@@ -113,7 +113,7 @@ button.plain:disabled { opacity: .4; cursor: default; }
     static let script = #"""
 "use strict";
 const $ = (id) => document.getElementById(id);
-const fresh = () => ({ boards: [], seen: "", open: null, openChanged: null, messages: [], more: false, cursor: null,
+const fresh = () => ({ clusters: [], seen: "", open: null, openChanged: null, messages: [], more: false, cursor: null,
   pending: [], files: [], drafts: {}, media: new Map(), stick: true, loading: false, earlier: false });
 let state = fresh();
 const POLL = 3000;
@@ -125,11 +125,11 @@ async function api(path, options = {}) {
   return response;
 }
 
-// Unpaired (or forgotten): nothing of the boards is left on the page.
+// Unpaired (or forgotten): nothing of the clusters is left on the page.
 function showPair() {
   const wasShown = $("pair").style.display === "block";
   state = fresh();
-  $("boards").replaceChildren();
+  $("clusters").replaceChildren();
   $("messages").replaceChildren();
   $("chat").classList.remove("shown");
   $("app").hidden = true;
@@ -174,20 +174,20 @@ function el(tag, cls, text) {
   return e;
 }
 
-function renderBoards() {
-  const root = $("boards");
+function renderClusters() {
+  const root = $("clusters");
   root.replaceChildren();
   const counted = new Map();
-  if (!state.boards.length) root.append(el("div", "empty", "No boards yet. Make one in leitmotif on your Mac."));
-  for (const board of state.boards) {
-    const column = el("section", "board");
-    column.setAttribute("aria-label", board.name);
-    const head = el("h2", "", board.name);
-    if (board.unread) head.append(el("span", "count", String(board.unread)));
+  if (!state.clusters.length) root.append(el("div", "empty", "No clusters yet. Make one in leitmotif on your Mac."));
+  for (const cluster of state.clusters) {
+    const column = el("section", "cluster");
+    column.setAttribute("aria-label", cluster.name);
+    const head = el("h2", "", cluster.name);
+    if (cluster.unread) head.append(el("span", "count", String(cluster.unread)));
     column.append(head);
     const list = el("ul");
-    if (!board.chats.length) list.append(el("li", "empty", "No chats on this board."));
-    for (const chat of board.chats) {
+    if (!cluster.chats.length) list.append(el("li", "empty", "No chats in this cluster."));
+    for (const chat of cluster.chats) {
       counted.set(chat.id, chat.unread);
       const item = el("li");
       const button = el("button", (chat.unread ? "unread" : "") + (state.open && state.open.id === chat.id ? " open" : ""));
@@ -203,13 +203,13 @@ function renderBoards() {
     column.append(list);
     root.append(column);
   }
-  // Each chat once, however many boards it's on.
+  // Each chat once, however many clusters it's on.
   const total = Array.from(counted.values()).reduce((a, b) => a + b, 0);
   document.title = (total ? "(" + total + ") " : "") + "leitmotif";
 }
 
 function findChat(id) {
-  for (const board of state.boards) for (const chat of board.chats) if (chat.id === id) return chat;
+  for (const cluster of state.clusters) for (const chat of cluster.chats) if (chat.id === id) return chat;
   return null;
 }
 
@@ -218,13 +218,13 @@ async function poll() {
     const response = await api("/api/state");
     const answer = await response.json();
     showApp();
-    state.boards = answer.boards || [];
+    state.clusters = answer.clusters || [];
     $("note").style.display = answer.readable ? "none" : "block";
     $("note").textContent = answer.readable ? "" : "leitmotif can't read Messages on the Mac yet: it needs Full Disk Access there.";
     $("status").textContent = "Live";
     // Drawn again only when something's changed, so a chat that has the keyboard's focus keeps it.
-    const seen = JSON.stringify(state.boards);
-    if (seen !== state.seen) { state.seen = seen; renderBoards(); }
+    const seen = JSON.stringify(state.clusters);
+    if (seen !== state.seen) { state.seen = seen; renderClusters(); }
     if (state.open) {
       const chat = findChat(state.open.id);
       if (!chat) closeChat();
@@ -253,7 +253,7 @@ async function openChat(chat) {
   $("chat-name").textContent = chat.name;
   $("chat").classList.add("shown");
   $("messages").replaceChildren();
-  renderBoards();
+  renderClusters();
   await loadMessages(false);
   text.focus();
 }
@@ -262,7 +262,7 @@ function closeChat() {
   if (state.open) state.drafts[state.open.id] = text.value;
   state.open = null;
   $("chat").classList.remove("shown");
-  renderBoards();
+  renderClusters();
 }
 $("close").addEventListener("click", closeChat);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.open) closeChat(); });

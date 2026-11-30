@@ -2,7 +2,7 @@ import AppKit
 import Contacts
 import SwiftUI
 
-/// The app: the boards' window, kept up to date from Messages (looked at each second, read when it's
+/// The app: the clusters' window, kept up to date from Messages (looked at each second, read when it's
 /// changed). Closing the window leaves leitmotif running, so Oyl's snapshot (and the PC page) keep up.
 enum LeitmotifApp {
     @MainActor static func run() {
@@ -28,9 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var awake: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "following Messages for the boards")
+        awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "following Messages for the clusters")
         library.audioConverter = Osascript.m4a
-        model.showBoards = { [weak self] in self?.showWindow() }
+        model.showClusters = { [weak self] in self?.showWindow() }
         model.panelChanged = { [weak self] in self?.panel.update() }
         // Messages is first read once people's names are in (or not long after), so the snapshot isn't
         // written with numbers and then again with names.
@@ -68,8 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.minSize = NSSize(width: 420, height: 320)
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: RootView(model: model, library: library))
-            window.setFrameAutosaveName("boards")
-            if !window.setFrameUsingName("boards") { window.center() }
+            window.setFrameAutosaveName("clusters")
+            if !window.setFrameUsingName("clusters") { window.center() }
             window.delegate = self
             self.window = window
         }
@@ -87,16 +87,16 @@ final class AppModel: ObservableObject {
     @Published var contacts: CNAuthorizationStatus
     @Published var sheet: Sheet?
     @Published var renaming: String?
-    /// Brings the boards' window up (from the panel beside Messages).
-    var showBoards: () -> Void = {}
+    /// Brings the clusters' window up (from the panel beside Messages).
+    var showClusters: () -> Void = {}
     /// Tells the panel its setting changed.
     var panelChanged: () -> Void = {}
 
     enum Sheet: Identifiable, Equatable {
-        case addChats(board: String), settings, chat(String)
+        case addChats(cluster: String), settings, chat(String)
         var id: String {
             switch self {
-            case let .addChats(board): return "add-" + board
+            case let .addChats(cluster): return "add-" + cluster
             case .settings: return "settings"
             case let .chat(chat): return "chat-" + chat
             }
@@ -213,7 +213,7 @@ enum Menus {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         let window = NSMenu(title: "Window")
-        window.addItem(withTitle: "Boards", action: #selector(AppDelegate.showWindow), keyEquivalent: "0")
+        window.addItem(withTitle: "Clusters", action: #selector(AppDelegate.showWindow), keyEquivalent: "0")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         for (title, menu) in [("leitmotif", app), ("Edit", edit), ("Window", window)] {

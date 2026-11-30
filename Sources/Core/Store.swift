@@ -10,10 +10,10 @@ enum Paths {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/leitmotif", isDirectory: true)
     }
 
-    /// The boards and settings (leitmotif's own; nobody else writes it).
+    /// The clusters and settings (leitmotif's own; nobody else writes it).
     static var store: URL { folder.appendingPathComponent("leitmotif.json") }
     /// The snapshot Oyl reads (see docs/oyl-integration.md).
-    static var snapshot: URL { folder.appendingPathComponent("boards.json") }
+    static var snapshot: URL { folder.appendingPathComponent("clusters.json") }
 
     static var messages: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages", isDirectory: true) }
 
@@ -26,8 +26,8 @@ enum Paths {
     static var isScratch: Bool { ProcessInfo.processInfo.environment["LEITMOTIF_HOME"].map { !$0.isEmpty } ?? false }
 }
 
-/// A board: a named grouping of chats, in the owner's order.
-struct Board: Codable, Equatable, Identifiable, Sendable {
+/// A cluster: a named grouping of chats, in the owner's order.
+struct Cluster: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var name: String
     /// Chat ids (`Chat.id`), in the order shown.
@@ -40,7 +40,7 @@ struct Board: Codable, Equatable, Identifiable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Board"
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Cluster"
         chats = try c.decodeIfPresent([String].self, forKey: .chats) ?? []
     }
 }
@@ -53,12 +53,12 @@ struct Browser: Codable, Equatable, Sendable {
     var seen: Date
 }
 
-/// leitmotif.json: the boards, the settings, the browsers paired with the PC page, and the salt that
+/// leitmotif.json: the clusters, the settings, the browsers paired with the PC page, and the salt that
 /// makes chat ids opaque. Written whole and atomically, readable by the owner alone.
 struct StoreFile: Codable, Equatable, Sendable {
     var leitmotif = 1
     var salt: String
-    var boards: [Board] = []
+    var clusters: [Cluster] = []
     var web = false
     var panel = true
     var browsers: [Browser] = []
@@ -66,16 +66,20 @@ struct StoreFile: Codable, Equatable, Sendable {
     init(salt: String) { self.salt = salt }
 
     // Read tolerantly: a field this version doesn't have yet (or a later one added) takes its default,
-    // so a new field never sets the boards aside, or changes the salt and with it every chat's id.
+    // so a new field never sets the clusters aside, or changes the salt and with it every chat's id.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         salt = try c.decode(String.self, forKey: .salt)
         leitmotif = try c.decodeIfPresent(Int.self, forKey: .leitmotif) ?? 1
-        boards = try c.decodeIfPresent([Board].self, forKey: .boards) ?? []
+        // Before clusters had their name they were "boards".
+        let legacy = try decoder.container(keyedBy: Legacy.self)
+        clusters = try c.decodeIfPresent([Cluster].self, forKey: .clusters) ?? legacy.decodeIfPresent([Cluster].self, forKey: .boards) ?? []
         web = try c.decodeIfPresent(Bool.self, forKey: .web) ?? false
         panel = try c.decodeIfPresent(Bool.self, forKey: .panel) ?? true
         browsers = (try? c.decodeIfPresent([Browser].self, forKey: .browsers)) ?? []
     }
+
+    private enum Legacy: String, CodingKey { case boards }
 
     static func fresh() -> StoreFile { StoreFile(salt: Ids.random(16)) }
 
@@ -87,7 +91,7 @@ struct StoreFile: Codable, Equatable, Sendable {
     }
 
     /// The store at `url`, or a fresh one if there's none. A file that's there but can't be read is
-    /// set aside (never overwritten), so a bad edit can't lose the boards.
+    /// set aside (never overwritten), so a bad edit can't lose the clusters.
     static func loadOrCreate(at url: URL) -> StoreFile {
         if let kept = load(from: url) { return kept }
         if FileManager.default.fileExists(atPath: url.path) {
@@ -131,7 +135,7 @@ enum Ids {
         return "c" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func board() -> String { "b" + random(6) }
+    static func cluster() -> String { "b" + random(6) }
 
     static func sha256(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()

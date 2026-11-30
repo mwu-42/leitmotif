@@ -49,7 +49,7 @@ enum WebPicture {
         view.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/")!))
         RunLoop.main.run(until: Date().addingTimeInterval(2.5))
         if chat {
-            view.evaluateJavaScript("document.querySelector('.board li button') && document.querySelector('.board li button').click()")
+            view.evaluateJavaScript("document.querySelector('.cluster li button') && document.querySelector('.cluster li button').click()")
             RunLoop.main.run(until: Date().addingTimeInterval(2))
         }
         var picture: NSImage?

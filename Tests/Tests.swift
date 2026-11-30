@@ -54,7 +54,7 @@ enum Tests {
         exit(failures == 0 ? 0 : 1)
     }
 
-    /// `--demo`: the synthetic world at LEITMOTIF_CHATDB, with boards in LEITMOTIF_HOME, for
+    /// `--demo`: the synthetic world at LEITMOTIF_CHATDB, with clusters in LEITMOTIF_HOME, for
     /// `leitmotif __snapshot` to draw (and the PC page to be tried on this Mac).
     static func demo(db: URL) async {
         let world = makeWorld(db.deletingPathExtension().lastPathComponent)
@@ -69,11 +69,11 @@ enum Tests {
         library.names = people
         await library.reload()
         let byName = Dictionary(library.chats.map { ($0.name, $0.id) }, uniquingKeysWith: { a, _ in a })
-        let family = library.addBoard(named: "Family"), school = library.addBoard(named: "School"), friends = library.addBoard(named: "Friends")
+        let family = library.addCluster(named: "Family"), school = library.addCluster(named: "School"), friends = library.addCluster(named: "Friends")
         for name in ["Alex Example", "+1 (555) 000-5555"] { if let id = byName[name] { library.add(chat: id, to: family) } }
         for name in ["Study group", "+1 (555) 000-6666", "Alex Example, +1 (555) 000-3333 & Riley Rowe"] { if let id = byName[name] { library.add(chat: id, to: school) } }
         for name in ["Sam Sample", "+1 (555) 000-7777"] { if let id = byName[name] { library.add(chat: id, to: friends) } }
-        print("demo world in \(scratch.path): \(library.chats.count) chats, \(library.store.boards.count) boards")
+        print("demo world in \(scratch.path): \(library.chats.count) chats, \(library.store.clusters.count) clusters")
         exit(0)
     }
 
@@ -137,7 +137,7 @@ enum Tests {
     static func store() {
         let url = scratch.appendingPathComponent("store-test/leitmotif.json")
         var made = StoreFile.fresh()
-        made.boards = [Board(id: "b1", name: "School", chats: ["c1", "c2"])]
+        made.clusters = [Cluster(id: "b1", name: "School", chats: ["c1", "c2"])]
         made.web = true
         try? made.save(to: url)
         check(StoreFile.load(from: url) == made, "the store saves and loads")
@@ -145,13 +145,24 @@ enum Tests {
         check(mode == 0o600, "the store is the owner's alone")
         try? Data("not json".utf8).write(to: url)
         let fresh = StoreFile.loadOrCreate(at: url)
-        check(fresh.boards.isEmpty, "an unreadable store starts fresh")
+        check(fresh.clusters.isEmpty, "an unreadable store starts fresh")
         let aside = (try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)) ?? []
         check(aside.contains { $0.contains("unreadable") }, "and the unreadable one is set aside, not lost")
-        let older = Data(#"{"leitmotif": 1, "salt": "abc", "boards": [{"id": "b1", "name": "School", "chats": ["c1"]}], "later": true}"#.utf8)
+        let older = Data(#"{"leitmotif": 1, "salt": "abc", "clusters": [{"id": "b1", "name": "School", "chats": ["c1"]}], "later": true}"#.utf8)
         try? older.write(to: url)
         let tolerant = StoreFile.loadOrCreate(at: url)
-        check(tolerant.salt == "abc" && tolerant.boards.first?.chats == ["c1"] && tolerant.panel && !tolerant.web, "a store missing fields (or with new ones) keeps its boards and salt")
+        check(tolerant.salt == "abc" && tolerant.clusters.first?.chats == ["c1"] && tolerant.panel && !tolerant.web, "a store missing fields (or with new ones) keeps its clusters and salt")
+        // From before clusters had their name: "boards" in leitmotif.json, and boards.json beside it.
+        let named = scratch.appendingPathComponent("renamed", isDirectory: true)
+        try? FileManager.default.createDirectory(at: named, withIntermediateDirectories: true)
+        try? Data(#"{"leitmotif": 1, "salt": "abc", "boards": [{"id": "b1", "name": "School", "chats": ["c1"]}]}"#.utf8)
+            .write(to: named.appendingPathComponent("leitmotif.json"))
+        check(StoreFile.loadOrCreate(at: named.appendingPathComponent("leitmotif.json")).clusters.first?.name == "School", "a store's boards become its clusters")
+        try? Data(#"{"leitmotif": 1, "updated": 0, "readable": true, "boards": []}"#.utf8).write(to: named.appendingPathComponent("boards.json"))
+        try? Data(#"{"someone": "else's"}"#.utf8).write(to: named.appendingPathComponent("other.json"))
+        _ = Library(storeURL: named.appendingPathComponent("leitmotif.json"), snapshotURL: named.appendingPathComponent("clusters.json"),
+                    chatDB: scratch.appendingPathComponent("nowhere.db"), runner: DryRun())
+        check(!FileManager.default.fileExists(atPath: named.appendingPathComponent("boards.json").path), "the old boards.json goes")
     }
 
     // MARK: HTTP
@@ -179,21 +190,24 @@ enum Tests {
         check(!Tailnet.isTailnet([100, 128, 0, 1]) && !Tailnet.isTailnet([192, 168, 1, 2]), "outside it")
         check(Tailnet.isAllowed(.hostPort(host: "127.0.0.1", port: 1)) && !Tailnet.isAllowed(.hostPort(host: "192.168.1.2", port: 1)), "who may connect")
 
-        // The panel beside Messages' window.
+        // The notch on Messages' window: a tab flush against its left edge near its top, opening there.
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 875), second = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
-        let window = CGRect(x: 200, y: 100, width: 800, height: 600)
-        check(Beside.place(width: 250, gap: 8, beside: window, screens: [screen]) == CGRect(x: 1008, y: 100, width: 250, height: 600), "on the right, top-aligned")
-        let wide = CGRect(x: 400, y: 100, width: 900, height: 600)
-        check(Beside.place(width: 250, gap: 8, beside: wide, screens: [screen]) == CGRect(x: 142, y: 100, width: 250, height: 600), "on the left when the right's full")
-        check(Beside.place(width: 250, gap: 8, beside: wide, screens: [screen, second])?.minX == 142, "not straddling two screens")
-        let edge = CGRect(x: 600, y: 100, width: 840, height: 600)
-        check(Beside.place(width: 250, gap: 8, beside: edge, screens: [screen, second])?.minX == 1448, "on the next screen when it's there")
+        let window = CGRect(x: 400, y: 100, width: 800, height: 600)
+        let tab = Notch.place(beside: window, screens: [screen], open: false)
+        check(tab == Notch.Place(frame: CGRect(x: 366, y: 584, width: 34, height: 64), inside: false), "the tab, flush on the left, near the top: \(String(describing: tab))")
+        let drawer = Notch.place(beside: window, screens: [screen], open: true)
+        check(drawer == Notch.Place(frame: CGRect(x: 100, y: 112, width: 300, height: 536), inside: false), "opened leftwards from the same top: \(String(describing: drawer))")
+        check(drawer.map { $0.frame.maxY == tab?.frame.maxY && $0.frame.maxX == window.minX } == true, "meeting the window's edge")
+        let tight = CGRect(x: 120, y: 100, width: 800, height: 600)
+        check(Notch.place(beside: tight, screens: [screen], open: false)?.inside == false, "the tab fits left of a window near the edge")
+        check(Notch.place(beside: tight, screens: [screen], open: true) == Notch.Place(frame: CGRect(x: 120, y: 112, width: 300, height: 536), inside: true),
+              "with no room for the drawer, it opens just inside the window")
         let full = CGRect(x: 0, y: 0, width: 1440, height: 875)
-        check(Beside.place(width: 250, gap: 8, beside: full, screens: [screen]) == CGRect(x: 1182, y: 155, width: 250, height: 720), "inside a full-screen window")
-        check(Beside.place(width: 250, gap: 8, beside: CGRect(x: 0, y: 0, width: 400, height: 80), screens: [screen]) == nil, "nowhere for a sliver")
+        check(Notch.place(beside: full, screens: [screen], open: false)?.frame.minX == 0 && Notch.place(beside: full, screens: [screen], open: false)?.inside == true,
+              "on a full-screen window, inside its edge")
         let straddling = CGRect(x: 1400, y: 300, width: 900, height: 700)
-        check(Beside.place(width: 250, gap: 8, beside: straddling, screens: [screen, second]) == CGRect(x: 2308, y: 300, width: 250, height: 700),
-              "beside a window on the screen holding most of it")
+        check(Notch.place(beside: straddling, screens: [screen, second], open: false)?.frame.maxY == 948, "on the screen holding most of the window")
+        check(Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 90), screens: [screen], open: false) == nil, "none on a sliver of a window")
 
         // Parts of an attachment, as a video asks for them.
         check(Attachments.bytes("bytes=0-", size: 100)! == (0, 99) && Attachments.bytes("bytes=10-19", size: 100)! == (10, 19), "byte ranges")
@@ -385,31 +399,31 @@ enum Tests {
               "a database made again is read whole")
     }
 
-    // MARK: The library: boards, snapshot, changes
+    // MARK: The library: clusters, snapshot, changes
 
     static func library() async {
         let world = makeWorld("library")
         let home = scratch.appendingPathComponent("library", isDirectory: true)
         let dry = DryRun()
-        let library = Library(storeURL: home.appendingPathComponent("leitmotif.json"), snapshotURL: home.appendingPathComponent("boards.json"),
+        let library = Library(storeURL: home.appendingPathComponent("leitmotif.json"), snapshotURL: home.appendingPathComponent("clusters.json"),
                               chatDB: world.db.url, runner: dry, outgoing: home.appendingPathComponent("outgoing", isDirectory: true))
         library.names = people
         await library.reload()
         check(library.state == .readable && library.chats.count == 4, "the library reads Messages")
         let alex = library.chats[1], study = library.chats[0]
-        let family = library.addBoard(named: "  Family  ")
-        let school = library.addBoard(named: "")
+        let family = library.addCluster(named: "  Family  ")
+        let school = library.addCluster(named: "")
         library.add(chat: alex.id, to: family)
         library.add(chat: alex.id, to: family)
         library.add(chat: study.id, to: school)
-        library.rename(board: school, to: "School")
-        check(library.store.boards.map(\.name) == ["Family", "School"], "boards made, named, renamed")
-        check(library.store.boards[0].chats == [alex.id], "a chat goes on a board once")
-        let snapshotURL = home.appendingPathComponent("boards.json")
+        library.rename(cluster: school, to: "School")
+        check(library.store.clusters.map(\.name) == ["Family", "School"], "clusters made, named, renamed")
+        check(library.store.clusters[0].chats == [alex.id], "a chat goes on a cluster once")
+        let snapshotURL = home.appendingPathComponent("clusters.json")
         guard let snapshot = Snapshot.read(snapshotURL) else { return check(false, "the snapshot is written") }
-        check(snapshot.readable && snapshot.boards.map(\.name) == ["Family", "School"], "the snapshot has the boards")
-        check(snapshot.boards[0].unread == 2 && snapshot.boards[0].chats.first?.name == "Alex Example", "with each chat's name and unread")
-        check(snapshot.boards[1].incoming == snapshot.boards[1].chats.first?.incoming && snapshot.boards[1].changed != nil, "and when each last changed")
+        check(snapshot.readable && snapshot.clusters.map(\.name) == ["Family", "School"], "the snapshot has the clusters")
+        check(snapshot.clusters[0].unread == 2 && snapshot.clusters[0].chats.first?.name == "Alex Example", "with each chat's name and unread")
+        check(snapshot.clusters[1].incoming == snapshot.clusters[1].chats.first?.incoming && snapshot.clusters[1].changed != nil, "and when each last changed")
         let json = (try? String(contentsOf: snapshotURL, encoding: .utf8)) ?? ""
         check(json.contains("\"leitmotif\" : 1") && json.contains("\"updated\"") && json.contains("\"group\" : true"), "the snapshot's fields")
         let written = try? FileManager.default.attributesOfItem(atPath: snapshotURL.path)[.modificationDate] as? Date
@@ -424,27 +438,27 @@ enum Tests {
         check(MessagesReader.signature(of: world.db.url) != before, "a new message changes the database's signature")
         await library.reload()
         check(library.chat(alex.id)?.unread == 3, "and the new message is counted")
-        check(Snapshot.read(snapshotURL)?.boards[0].unread == 3, "and the snapshot says so")
+        check(Snapshot.read(snapshotURL)?.clusters[0].unread == 3, "and the snapshot says so")
         world.db.markRead(chat: world.alexAny)
         await library.reload()
         check(library.chat(alex.id)?.unread == 0, "read on another device: no longer unread")
 
         library.move(chat: study.id, from: school, to: family)
-        check(library.store.boards[0].chats == [alex.id, study.id] && library.store.boards[1].chats.isEmpty, "a chat moved between boards in one go")
+        check(library.store.clusters[0].chats == [alex.id, study.id] && library.store.clusters[1].chats.isEmpty, "a chat moved between clusters in one go")
         library.move(chat: study.id, from: family, to: school)
-        check(library.unreadOnBoards == library.chats(on: library.store.boards[0]).reduce(0) { $0 + $1.unread } + library.chats(on: library.store.boards[1]).reduce(0) { $0 + $1.unread },
-              "new messages on the boards, each chat once")
+        check(library.unreadOnClusters == library.chats(on: library.store.clusters[0]).reduce(0) { $0 + $1.unread } + library.chats(on: library.store.clusters[1]).reduce(0) { $0 + $1.unread },
+              "new messages on the clusters, each chat once")
         library.add(chat: alex.id, to: school)
-        check(library.unreadOnBoards == library.chats.filter { [alex.id, study.id].contains($0.id) }.reduce(0) { $0 + $1.unread }, "a chat on two boards counted once")
+        check(library.unreadOnClusters == library.chats.filter { [alex.id, study.id].contains($0.id) }.reduce(0) { $0 + $1.unread }, "a chat on two clusters counted once")
         library.remove(chat: alex.id, from: school)
-        library.move(board: school, to: 0)
-        check(library.store.boards.map(\.name) == ["School", "Family"], "boards reordered")
+        library.move(cluster: school, to: 0)
+        check(library.store.clusters.map(\.name) == ["School", "Family"], "clusters reordered")
         library.remove(chat: alex.id, from: family)
-        check(library.store.boards[1].chats.isEmpty, "a chat taken off a board")
-        library.delete(board: family)
-        check(library.store.boards.map(\.name) == ["School"], "a board deleted")
+        check(library.store.clusters[1].chats.isEmpty, "a chat taken off a cluster")
+        library.delete(cluster: family)
+        check(library.store.clusters.map(\.name) == ["School"], "a cluster deleted")
         let reopened = Library(storeURL: home.appendingPathComponent("leitmotif.json"), snapshotURL: snapshotURL, chatDB: world.db.url, runner: dry)
-        check(reopened.store == library.store, "the boards are kept")
+        check(reopened.store == library.store, "the clusters are kept")
         let url = await library.messagesURL(for: alex)
         check(url?.absoluteString.hasPrefix("sms://open?message-guid=synthetic-") == true, "opening a chat in Messages: at its newest message")
         let samURL = await library.messagesURL(for: library.chats[3])
@@ -463,7 +477,7 @@ enum Tests {
         let denying = DryRun()
         denying.failing = 2
         denying.failure = SendError("not allowed", kind: .notAllowed)
-        let refused = Library(storeURL: home.appendingPathComponent("r.json"), snapshotURL: home.appendingPathComponent("r-boards.json"),
+        let refused = Library(storeURL: home.appendingPathComponent("r.json"), snapshotURL: home.appendingPathComponent("r-clusters.json"),
                               chatDB: world.db.url, runner: denying, outgoing: home.appendingPathComponent("refused", isDirectory: true))
         _ = await refused.send(file: Data("x".utf8), named: "a.txt", to: alex)
         let leftover = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("refused").path)) ?? []
@@ -476,10 +490,10 @@ enum Tests {
         let sentBefore = dry.plans.count
         check(await library.send(text: "hi", to: alex) == nil && dry.plans.count == sentBefore + 1, "text from the Mac (dry run)")
 
-        let blocked = Library(storeURL: home.appendingPathComponent("b.json"), snapshotURL: home.appendingPathComponent("b-boards.json"),
+        let blocked = Library(storeURL: home.appendingPathComponent("b.json"), snapshotURL: home.appendingPathComponent("b-clusters.json"),
                               chatDB: scratch.appendingPathComponent("nowhere/chat.db"), runner: dry)
         await blocked.reload()
-        check(blocked.state == .notPermitted && Snapshot.read(home.appendingPathComponent("b-boards.json"))?.readable == false,
+        check(blocked.state == .notPermitted && Snapshot.read(home.appendingPathComponent("b-clusters.json"))?.readable == false,
               "without Full Disk Access: it says so, to Oyl too")
     }
 
@@ -490,12 +504,12 @@ enum Tests {
         let home = scratch.appendingPathComponent("routes", isDirectory: true)
         let dry = DryRun()
         let outgoing = home.appendingPathComponent("outgoing", isDirectory: true)
-        let library = Library(storeURL: home.appendingPathComponent("leitmotif.json"), snapshotURL: home.appendingPathComponent("boards.json"),
+        let library = Library(storeURL: home.appendingPathComponent("leitmotif.json"), snapshotURL: home.appendingPathComponent("clusters.json"),
                               chatDB: world.db.url, runner: dry, outgoing: outgoing)
         library.names = people
         await library.reload()
         let alex = library.chats[1], trio = library.chats[2]
-        let family = library.addBoard(named: "Family")
+        let family = library.addCluster(named: "Family")
         library.add(chat: alex.id, to: family)
         let access = WebAccess(browsers: [])
         access.hosts = ["127.0.0.1"]
@@ -526,7 +540,7 @@ enum Tests {
         check((await request("GET", "/", host: "evil.example")).status == 421, "another name for this host is turned away")
         check((await request("GET", "/")).status == 200, "the page itself needs no key")
         check((await request("GET", "/app.js")).type.hasPrefix("text/javascript"), "its script")
-        check((await request("GET", "/api/state")).status == 401, "the boards need a paired browser")
+        check((await request("GET", "/api/state")).status == 401, "the clusters need a paired browser")
         check((await request("POST", "/api/pair", body: code("123456"), header: false)).status == 403, "a post without leitmotif's header")
         check((await request("POST", "/api/pair", body: code("123456"))).status == 403, "no pairing without a code shown on the Mac")
 
@@ -561,11 +575,11 @@ enum Tests {
         check((await request("GET", "/api/state", cookie: String(repeating: "0", count: 64))).status == 401, "a made-up key")
 
         let state = json(await request("GET", "/api/state", cookie: key))
-        let boards = state["boards"] as? [[String: Any]] ?? []
-        check(boards.count == 1 && boards.first?["name"] as? String == "Family" && boards.first?["unread"] as? Int == 2, "the boards, to a paired browser")
-        check((await request("GET", "/api/messages?chat=\(trio.id)", cookie: key)).status == 404, "a chat not on a board is out of reach")
+        let clusters = state["clusters"] as? [[String: Any]] ?? []
+        check(clusters.count == 1 && clusters.first?["name"] as? String == "Family" && clusters.first?["unread"] as? Int == 2, "the clusters, to a paired browser")
+        check((await request("GET", "/api/messages?chat=\(trio.id)", cookie: key)).status == 404, "a chat not on a cluster is out of reach")
         let messages = json(await request("GET", "/api/messages?chat=\(alex.id)", cookie: key))
-        check((messages["messages"] as? [[String: Any]])?.count == 5, "a board's chat's messages")
+        check((messages["messages"] as? [[String: Any]])?.count == 5, "a cluster's chat's messages")
         check(messages["more"] as? Bool == false, "all of them")
         let image = await request("GET", "/api/attachment?id=\(world.image)", cookie: key)
         check(image.status == 200 && image.type == "image/jpeg", "its photo, as JPEG")
@@ -575,7 +589,7 @@ enum Tests {
         let sent = await request("POST", "/api/send?chat=\(alex.id)", body: (try? JSONSerialization.data(withJSONObject: ["text": text])) ?? Data(), cookie: key)
         check(sent.status == 200 && dry.plans.last == SendPlan(script: Sender.toChat, arguments: ["any;-;+15550001111", text]), "sending, as a dry run")
         check((await request("POST", "/api/send?chat=\(alex.id)", body: Data("{\"text\": \"  \"}".utf8), cookie: key)).status == 400, "nothing to send")
-        check((await request("POST", "/api/send?chat=\(trio.id)", body: Data("{\"text\": \"x\"}".utf8), cookie: key)).status == 404, "not to a chat off the boards")
+        check((await request("POST", "/api/send?chat=\(trio.id)", body: Data("{\"text\": \"x\"}".utf8), cookie: key)).status == 404, "not to a chat off the clusters")
         check((await request("POST", "/api/send?chat=\(alex.id)", body: Data("{\"text\": \"x\"}".utf8), cookie: key, header: false)).status == 403, "not without the header")
         let filed = await request("POST", "/api/send-file?chat=\(alex.id)&name=notes%20for%20you.pdf", body: Data("%PDF-1.4".utf8), cookie: key)
         let plan = dry.plans.last
@@ -593,7 +607,7 @@ enum Tests {
     static func server() async {
         let world = makeWorld("server")
         let home = scratch.appendingPathComponent("server", isDirectory: true)
-        let library = Library(storeURL: home.appendingPathComponent("leitmotif.json"), snapshotURL: home.appendingPathComponent("boards.json"),
+        let library = Library(storeURL: home.appendingPathComponent("leitmotif.json"), snapshotURL: home.appendingPathComponent("clusters.json"),
                               chatDB: world.db.url, runner: DryRun(), outgoing: home)
         let access = WebAccess(browsers: [])
         access.hosts = ["127.0.0.1"]
@@ -614,7 +628,7 @@ enum Tests {
             check(http?.statusCode == 200 && String(decoding: body, as: UTF8.self).contains("<title>leitmotif</title>"), "the page, over HTTP")
             check((http?.value(forHTTPHeaderField: "Content-Security-Policy") ?? "").contains("frame-ancestors 'none'"), "with its policy")
             let (_, state) = try await session.data(from: URL(string: "http://127.0.0.1:\(port)/api/state")!)
-            check((state as? HTTPURLResponse)?.statusCode == 401, "the boards need pairing, over HTTP")
+            check((state as? HTTPURLResponse)?.statusCode == 401, "the clusters need pairing, over HTTP")
             var upload = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/send-file?chat=x&name=a.bin")!)
             upload.httpMethod = "POST"
             upload.setValue("1", forHTTPHeaderField: "X-Leitmotif")

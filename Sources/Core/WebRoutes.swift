@@ -1,15 +1,15 @@
 import Foundation
 
-/// What the PC page needs from the app. Only chats on a board are reachable.
+/// What the PC page needs from the app. Only chats on a cluster are reachable.
 @MainActor
 protocol WebBackend: AnyObject {
-    /// The boards and their chats, as Oyl's snapshot has them.
+    /// The clusters and their chats, as Oyl's snapshot has them.
     var snapshot: Snapshot { get }
-    /// A chat on one of the boards.
-    func boardChat(_ id: String) -> Chat?
+    /// A chat on one of the clusters.
+    func clusterChat(_ id: String) -> Chat?
     /// A chat's messages, before the cursor a page gave (nil: the newest).
     func messages(of chat: Chat, before: String?) async -> (messages: [MessageItem], more: Bool, cursor: String?)?
-    /// An attachment's file (or the part of it `range` asks for), if it was sent in one of the boards' chats.
+    /// An attachment's file (or the part of it `range` asks for), if it was sent in one of the clusters' chats.
     func attachment(_ id: Int64, range: String?) async -> WebResponse
     func send(text: String, to chat: Chat) async -> SendError?
     func send(file: Data, named: String, to chat: Chat) async -> SendError?
@@ -129,7 +129,7 @@ final class WebAccess {
         case ("GET", "/api/state"):
             return .json(backend.snapshot)
         case ("GET", "/api/messages"):
-            guard let chat = request.query["chat"].flatMap(backend.boardChat) else { return .json(["error": "No such chat on your boards"], status: 404) }
+            guard let chat = request.query["chat"].flatMap(backend.clusterChat) else { return .json(["error": "No such chat on your clusters"], status: 404) }
             guard let page = await backend.messages(of: chat, before: request.query["before"]) else { return .json(["error": "Can't read Messages"], status: 503) }
             struct Page: Encodable { let messages: [MessageItem]; let more: Bool; let cursor: String? }
             return .json(Page(messages: page.messages, more: page.more, cursor: page.cursor))
@@ -137,14 +137,14 @@ final class WebAccess {
             guard let id = request.query["id"].flatMap({ Int64($0) }) else { return .text(400, "Which attachment?") }
             return await backend.attachment(id, range: request.headers["range"])
         case ("POST", "/api/send"):
-            guard let chat = request.query["chat"].flatMap(backend.boardChat) else { return .json(["error": "No such chat on your boards"], status: 404) }
+            guard let chat = request.query["chat"].flatMap(backend.clusterChat) else { return .json(["error": "No such chat on your clusters"], status: 404) }
             let text = ((try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?["text"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !text.isEmpty else { return .json(["error": "Nothing to send"], status: 400) }
             if let error = await backend.send(text: text, to: chat) { return .json(["error": error.description], status: 502) }
             return .json(["sent": true])
         case ("POST", "/api/send-file"):
-            guard let chat = request.query["chat"].flatMap(backend.boardChat) else { return .json(["error": "No such chat on your boards"], status: 404) }
+            guard let chat = request.query["chat"].flatMap(backend.clusterChat) else { return .json(["error": "No such chat on your clusters"], status: 404) }
             guard !request.body.isEmpty else { return .json(["error": "The file's empty"], status: 400) }
             let name = request.query["name"].map(Attachments.safeName) ?? "attachment"
             if let error = await backend.send(file: request.body, named: name, to: chat) { return .json(["error": error.description], status: 502) }

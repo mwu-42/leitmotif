@@ -1,24 +1,26 @@
 import Foundation
 
-/// `leitmotif boards --json`: the snapshot Oyl reads, as the app last wrote it (the same as
-/// `boards.json` in leitmotif's folder). It reads that file only, never Messages, so it needs no
+/// `leitmotif clusters --json`: the snapshot Oyl reads, as the app last wrote it (the same as
+/// `clusters.json` in leitmotif's folder). It reads that file only, never Messages, so it needs no
 /// permission. Honours `LEITMOTIF_HOME`.
 enum CLI {
     static let usage = """
-        leitmotif: your iMessages on boards.
+        leitmotif: your iMessages in clusters.
 
-          leitmotif boards           the boards, their chats and how many are new
-          leitmotif boards --json    the same as JSON (what Oyl reads; see docs/oyl-integration.md)
+          leitmotif clusters           the clusters, their chats and how many are new
+          leitmotif clusters --json    the same as JSON (what Oyl reads; see docs/oyl-integration.md)
+          leitmotif boards [--json]    the same (their old name, kept for now)
 
-        Opened as an app (with no command), it shows the boards.
+        Opened as an app (with no command), it shows the clusters.
 
         """
 
     static func run(_ arguments: [String]) -> Int32 {
         switch arguments.first {
-        case "boards":
+        // "boards" is what they were called before (kept for a while: docs/oyl-changes.md, entry 3).
+        case "clusters", "boards":
             guard let data = try? Data(contentsOf: Paths.snapshot) else {
-                FileHandle.standardError.write(Data("leitmotif: no boards yet (open leitmotif once, and it writes them)\n".utf8))
+                FileHandle.standardError.write(Data("leitmotif: no clusters yet (open leitmotif once, and it writes them)\n".utf8))
                 return 1
             }
             if arguments.contains("--json") {
@@ -27,7 +29,7 @@ enum CLI {
                 return 0
             }
             guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else {
-                FileHandle.standardError.write(Data("leitmotif: the boards' file couldn't be read\n".utf8))
+                FileHandle.standardError.write(Data("leitmotif: the clusters' file couldn't be read\n".utf8))
                 return 1
             }
             print(describe(snapshot), terminator: "")
@@ -43,10 +45,10 @@ enum CLI {
 
     static func describe(_ snapshot: Snapshot) -> String {
         var out = snapshot.readable ? "" : "(leitmotif can't read Messages: it needs Full Disk Access)\n"
-        if snapshot.boards.isEmpty { out += "No boards yet.\n" }
-        for board in snapshot.boards {
-            out += board.name + (board.unread > 0 ? "  (\(board.unread) new)" : "") + "\n"
-            for chat in board.chats { out += "  " + (chat.unread > 0 ? "● " : "  ") + chat.name + (chat.unread > 0 ? "  \(chat.unread)" : "") + "\n" }
+        if snapshot.clusters.isEmpty { out += "No clusters yet.\n" }
+        for cluster in snapshot.clusters {
+            out += cluster.name + (cluster.unread > 0 ? "  (\(cluster.unread) new)" : "") + "\n"
+            for chat in cluster.chats { out += "  " + (chat.unread > 0 ? "● " : "  ") + chat.name + (chat.unread > 0 ? "  \(chat.unread)" : "") + "\n" }
         }
         return out
     }
