@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         library.audioConverter = Osascript.m4a
         model.showClusters = { [weak self] in self?.showWindow() }
         model.backToNotch = { [weak self] in self?.backToNotch() }
+        Swipes.shared.start()
         model.panelChanged = { [weak self] in self?.panel.update() }
         // Messages is first read once people's names are in (or not long after), so the snapshot isn't
         // written with numbers and then again with names.

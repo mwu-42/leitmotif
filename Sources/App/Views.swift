@@ -375,6 +375,100 @@ struct DragChip: View {
     }
 }
 
+/// Swiping a chat's row to the left with two fingers, to reveal its Remove button (or, swiped far, to remove
+/// it at once), as Apple's lists do. The trackpad's scrolls are watched app-wide: one that's mostly sideways
+/// over a row moves that row; every other scroll goes on as it was. Only one row is open at a time.
+@MainActor
+final class Swipes: ObservableObject {
+    static let shared = Swipes()
+    /// How wide the Remove button is, and how far a swipe goes to remove at once.
+    static let reveal: CGFloat = 84
+    static let far: CGFloat = 190
+    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.86)
+
+    /// The row open (its button showing), and the one being swiped now and how far.
+    @Published var open: String?
+    @Published private(set) var active: String?
+    @Published private(set) var offset: CGFloat = 0
+    private var hovered: String?
+    private var removing: (() -> Void)?
+    private var swiping: (() -> Void)?
+    /// After a swipe, its trackpad's coasting is taken too (so it doesn't scroll the clusters sideways).
+    private var coasting = false
+    private var monitor: Any?
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            let scroll = Scroll(phase: event.phase, momentum: event.momentumPhase, x: event.scrollingDeltaX, y: event.scrollingDeltaY,
+                                inverted: event.isDirectionInvertedFromDevice)
+            return MainActor.assumeIsolated { Swipes.shared.take(scroll) } ? nil : event
+        }
+    }
+
+    /// The row under the pointer, and what removing it does.
+    func hover(_ key: String?, remove: @escaping () -> Void) {
+        if let key {
+            hovered = key
+            removing = remove
+        } else if active == nil {
+            hovered = nil
+        }
+    }
+
+    /// A scroll's parts that matter here.
+    struct Scroll: Sendable {
+        var phase: NSEvent.Phase
+        var momentum: NSEvent.Phase
+        var x: CGFloat
+        var y: CGFloat
+        var inverted: Bool
+    }
+
+    /// Whether the scroll was a swipe it took.
+    private func take(_ event: Scroll) -> Bool {
+        // The row moves with the fingers, whichever way scrolling's set to go.
+        let along = event.inverted ? event.x : -event.x
+        if event.phase == .began {
+            coasting = false
+            let sideways = abs(event.x) > abs(event.y) * 1.5
+            guard sideways, let hovered else {
+                if open != nil { withAnimation(Self.spring) { open = nil } }
+                return false
+            }
+            if open != hovered { withAnimation(Self.spring) { open = nil } }
+            swiping = removing
+            active = hovered
+            offset = (open == hovered ? -Self.reveal : 0) + along
+            offset = min(0, offset)
+            return true
+        }
+        if active != nil, event.phase == .changed {
+            // Past the button it gives a little, as Apple's do.
+            let next = offset + along
+            offset = min(0, next < -Self.far ? offset + along * 0.5 : next)
+            return true
+        }
+        if let row = active, event.phase == .ended || event.phase == .cancelled {
+            let gone = offset <= -Self.far
+            let opened = !gone && offset < -Self.reveal / 2
+            if gone { swiping?() }
+            withAnimation(Self.spring) {
+                open = opened ? row : nil
+                active = nil
+                offset = 0
+            }
+            coasting = true
+            return true
+        }
+        if coasting, !event.momentum.isEmpty {
+            if event.momentum == .ended { coasting = false }
+            return true
+        }
+        return false
+    }
+}
+
 /// A count of new messages.
 struct Count: View {
     let count: Int
@@ -397,9 +491,46 @@ struct ChatRow: View {
     let cluster: Cluster
     /// The sub-cluster it's in (nil: the cluster's own).
     let sub: String?
+    @ObservedObject var swipes = Swipes.shared
     @Local private var hovering = false
 
+    /// Which row it is, for swiping (a chat can be in more than one cluster).
+    var key: String { cluster.id + "|" + chat.id }
+    var shift: CGFloat { swipes.active == key ? swipes.offset : swipes.open == key ? -Swipes.reveal : 0 }
+
     var body: some View {
+        ZStack(alignment: .trailing) {
+            // Under the row, revealed as it's swiped left: taking it off the cluster, as Apple's lists do.
+            if shift < 0 {
+                Button(role: .destructive) { remove() } label: {
+                    Label("Remove", systemImage: "minus.circle.fill").labelStyle(.titleAndIcon)
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: max(Swipes.reveal, -shift), alignment: .center)
+                        .frame(maxHeight: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.red))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(chat.name) from \(cluster.name)")
+            }
+            row.offset(x: shift)
+        }
+        // What slides off the row's left edge goes, as in Apple's lists.
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .padding(.leading, sub == nil ? 0 : 10)
+        .onHover { over in
+            hovering = over
+            swipes.hover(over ? key : nil, remove: remove)
+        }
+    }
+
+    private func remove() {
+        withAnimation(Swipes.spring) {
+            swipes.open = nil
+            library.remove(chat: chat.id, from: cluster.id)
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 8) {
             Circle().fill(chat.unread > 0 ? Theme.unread : .clear).frame(width: 8, height: 8)
             FaceCircle(library: library, chat: chat, size: 20)
@@ -412,12 +543,11 @@ struct ChatRow: View {
         .padding(.horizontal, 8)
         .frame(minHeight: 30)
         .padding(.vertical, chat.isGroup ? 2 : 0)
-        .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.primary.opacity(0.06) : .clear))
+        .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color(nsColor: .controlBackgroundColor).mix(with: .primary, by: 0.06) : Theme.column))
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { model.open(chat) }
+        // A swiped-open row's click just closes it, as in Apple's lists.
+        .onTapGesture { if swipes.open == key { withAnimation(Swipes.spring) { swipes.open = nil } } else { model.open(chat) } }
         .draggable(cluster.id + "|" + chat.id)
-        .padding(.leading, sub == nil ? 0 : 10)
         .help(chat.unread > 0 ? "\(chat.unread) new: click to open in Messages" : "Click to open in Messages")
         .contextMenu {
             Button("Reply here…") { model.sheet = .chat(chat.id) }

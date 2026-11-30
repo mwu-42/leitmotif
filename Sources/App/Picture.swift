@@ -12,7 +12,7 @@ enum Picture {
             FileHandle.standardError.write(Data("leitmotif: __snapshot needs a scratch LEITMOTIF_HOME and LEITMOTIF_CHATDB, and a file\n".utf8))
             return 2
         }
-        let mode = arguments.dropFirst().first { !["dark", "contacts"].contains($0) } ?? "clusters"
+        let mode = arguments.dropFirst().first { !["dark", "contacts", "swiped"].contains($0) } ?? "clusters"
         return MainActor.assumeIsolated {
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
@@ -62,6 +62,10 @@ enum Picture {
                 root = AnyView(ChatView(model: model, library: library, chatID: library.chats[index].id))
                 size = NSSize(width: 480, height: 600)
             default:
+                // "swiped": the first chat's row swiped open, its Remove button showing.
+                if arguments.contains("swiped"), let first = library.store.clusters.first, let chat = first.chats.first {
+                    Swipes.shared.open = first.id + "|" + chat
+                }
                 root = AnyView(RootView(model: model, library: library))
             }
             let view = NSHostingView(rootView: root.frame(width: size.width, height: size.height).background(Theme.window))
