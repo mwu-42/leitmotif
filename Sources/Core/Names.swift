@@ -38,8 +38,6 @@ struct Names: Sendable, Equatable {
         for national in nationals { byNational[national] = byNational[national] ?? name }
     }
 
-    var isEmpty: Bool { byAddress.isEmpty && byDigits.isEmpty }
-
     /// Someone's name by a handle (a number or an address), if known.
     func name(of handle: String) -> String? {
         let key = Self.key(handle)
@@ -96,8 +94,8 @@ struct Names: Sendable, Equatable {
 
     /// A number as people write it: "+1 (555) 123-4567" for a North American one; anything else as it is.
     static func pretty(_ handle: String) -> String {
-        let digits = handle.filter(\.isNumber)
         guard !handle.contains("@") else { return handle }
+        let digits = handle.filter(\.isNumber)
         let national: Substring
         if handle.hasPrefix("+1"), digits.count == 11 { national = digits.dropFirst() }
         else if !handle.hasPrefix("+"), digits.count == 10 { national = Substring(digits) }
@@ -110,14 +108,15 @@ struct Names: Sendable, Equatable {
     /// person's name, or their number.
     func chatName(_ chat: Chat) -> String {
         if let own = chat.displayName, !own.isEmpty { return own }
-        let people = chat.handles.map { name(of: $0) ?? Self.pretty($0) }
+        // Only the first three are ever shown; the rest are just counted.
+        let people = chat.handles.prefix(3).map { name(of: $0) ?? Self.pretty($0) }
         if !chat.isGroup { return people.first ?? Self.pretty(chat.identifier) }
-        switch people.count {
+        switch chat.handles.count {
         case 0: return "Group"
         case 1: return people[0]
         case 2: return people[0] + " & " + people[1]
         case 3: return people[0] + ", " + people[1] + " & " + people[2]
-        default: return people[0] + ", " + people[1] + " & \(people.count - 2) others"
+        default: return people[0] + ", " + people[1] + " & \(chat.handles.count - 2) others"
         }
     }
 }

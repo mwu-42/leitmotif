@@ -13,14 +13,13 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 ./build.sh               # build, install ~/Applications/leitmotif.app, link ~/.local/bin/leitmotif
                          # (stops, without installing, while leitmotif is running)
 ./build.sh --replace     # install over a running leitmotif: quits it and reopens it behind your work
-                         # (the owner's standing wish: always install right away, see below)
 ```
 
 ```bash
 # the window, drawn offscreen from a made-up world (no Dock icon, no window, no Contacts, no sending):
 ./test.sh && export LEITMOTIF_HOME=/tmp/lm LEITMOTIF_CHATDB=/tmp/lm/chat.db
 build/test/leitmotif-tests --demo          # a synthetic chat.db and three clusters in /tmp/lm
-leitmotif __snapshot /tmp/b.png [clusters|settings|add:<n>|chat:<n>|notch|notch-open] [dark] [contacts]
+leitmotif __snapshot /tmp/b.png [clusters|settings|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread] [dark] [contacts] [swiped]
 leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real server on 127.0.0.1, a web view paired through the real route
 ```
 
@@ -29,17 +28,18 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
   tailnet address or name it finds.
 
 - Build with the command line tools' `swiftc` only. No Xcode project, no packages. For a quick compile
-  check that installs nothing: `swiftc -Onone -swift-version 5 -parse-as-library -target
-  arm64-apple-macos26.0 $(find Sources -name '*.swift') -o build/check/leitmotif`.
-- **Install right away.** The owner wants every change that builds and passes `./test.sh` installed at once,
-  without asking: `./build.sh --replace` (it quits a running leitmotif and reopens it in the background).
+  check that installs nothing: `mkdir -p build/check && swiftc -Onone -j "$(sysctl -n hw.ncpu)" -swift-version 5
+  -parse-as-library -target "$(uname -m)-apple-macos26.0" $(find Sources -name '*.swift') -o build/check/leitmotif`.
+- **Install right away (on the owner's Mac).** The owner wants every change that builds and passes `./test.sh`
+  installed at once, without asking: `./build.sh --replace` (it quits a running leitmotif and reopens it in
+  the background). On anyone else's Mac, ask before `--replace` quits a running leitmotif.
 - **Never open, relaunch or activate leitmotif yourself** otherwise (no `open`, no `osascript … activate`, no running
   the app binary without a subcommand). Ask the owner first. Check the look offscreen with `__snapshot`
   and the logic with `./test.sh`.
 - **Never run `leitmotif clusters` (or read `clusters.json` or `leitmotif.json`) without a scratch
   `LEITMOTIF_HOME`**: the real ones hold the owner's contacts' names.
-- The notch's springs can't be seen offscreen: `__snapshot notch|notch-popped|notch-open|notch-spread` draws
-  each state; how it moves is checked on screen, by the owner. It must never draw over Messages' window
+- The notch's springs can't be seen offscreen: `__snapshot` draws each state (above); how it moves is checked
+  on screen, by the owner. It must never draw over Messages' window
   (its window's right edge is Messages' left edge).
 - They were called boards before: `leitmotif boards` is still an alias, and leitmotif.json (leitmotif's own)
   keeps them under `boards` on disk, so an older build still reads them. The PC page's /api/state carries
@@ -54,9 +54,12 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
     reads `attributedBody`; `Names.swift` matches numbers to contacts and names chats.
   - `Library.swift`: the model the app, the PC page and the tests share: clusters, chats, sending, the snapshot.
   - `Store.swift` (`leitmotif.json`, paths, ids), `Snapshot.swift` (`clusters.json`, what Oyl reads).
-  - `Sender.swift` (AppleScript plans, with `DryRun`), `Web.swift` + `WebRoutes.swift` + `Page.swift`
-    (the PC page), `Attachments.swift`.
-- `Sources/App`: the window (`Views.swift`), the reply sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`), the PC page's server (`WebController.swift`), `App.swift`, `Osascript.swift` (the real runner), `Picture.swift` and `WebPicture.swift` (offscreen pictures).
+  - `Sender.swift` (AppleScript plans, with `DryRun`), `Spawn.swift` (runs a program with its arguments
+    byte for byte), `Attachments.swift` (kinds, safe names, small photos).
+- `Sources/App`: `Main.swift` (the app, or a subcommand), `App.swift`, the window (`Views.swift`), the reply
+  sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`), Messages' list scrolled to a chat
+  (`MessagesSidebar.swift`, through Accessibility), `Osascript.swift` (the real runner), `Picture.swift`
+  (offscreen pictures).
 - `Sources/CLI`: `leitmotif clusters [--json]`.
 - `Sources/PC` and `Sources/App/PC`: the PC page (its server, routes, page, attachments for the browser, the
   library as its backend; its controller and offscreen picture). `./build.sh --without pc` leaves both folders
@@ -93,6 +96,8 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
   no reactions, edits, unsending, typing indicators or marking as read.
 
 ## The repo and pushing
+
+These are the owner's rules for this repo; on a fork, follow its owner's.
 
 - The GitHub repo is **private** (it's about the owner's messages).
 - Never commit a `chat.db`, an export, contacts, or test data made from real messages.

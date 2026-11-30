@@ -125,19 +125,25 @@ final class WebAccess {
         }
         guard request.path.hasPrefix("/api/") else { return .text(404, "Not found") }
         guard known(request, at: now) else { return .json(["error": "unpaired"], status: 401) }
+        let chat = request.query["chat"].flatMap(backend.clusterChat)
         switch (request.method, request.path) {
         case ("GET", "/api/state"):
             // The clusters, as Oyl's snapshot has them; "boards" too, for a page loaded before they were
             // renamed; and which page this is, so one left open across a new build loads the new one.
-            var state = WebResponse.json(backend.snapshot)
-            if var object = (try? JSONSerialization.jsonObject(with: state.body)) as? [String: Any] {
-                object["boards"] = object["clusters"]
-                state.body = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? state.body
+            struct State: Encodable {
+                let snapshot: Snapshot
+                enum Key: CodingKey { case boards }
+                func encode(to encoder: Encoder) throws {
+                    try snapshot.encode(to: encoder)
+                    var more = encoder.container(keyedBy: Key.self)
+                    try more.encode(snapshot.clusters, forKey: .boards)
+                }
             }
+            var state = WebResponse.json(State(snapshot: backend.snapshot))
             state.headers["X-Leitmotif-Page"] = Page.version
             return state
         case ("GET", "/api/messages"):
-            guard let chat = request.query["chat"].flatMap(backend.clusterChat) else { return .json(["error": "No such chat in your clusters"], status: 404) }
+            guard let chat else { return Self.noChat }
             guard let page = await backend.messages(of: chat, before: request.query["before"]) else { return .json(["error": "Can't read Messages"], status: 503) }
             struct Page: Encodable { let messages: [MessageItem]; let more: Bool; let cursor: String? }
             return .json(Page(messages: page.messages, more: page.more, cursor: page.cursor))
@@ -145,14 +151,14 @@ final class WebAccess {
             guard let id = request.query["id"].flatMap({ Int64($0) }) else { return .text(400, "Which attachment?") }
             return await backend.attachment(id, range: request.headers["range"])
         case ("POST", "/api/send"):
-            guard let chat = request.query["chat"].flatMap(backend.clusterChat) else { return .json(["error": "No such chat in your clusters"], status: 404) }
+            guard let chat else { return Self.noChat }
             let text = ((try? JSONSerialization.jsonObject(with: request.body) as? [String: Any])?["text"] as? String)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !text.isEmpty else { return .json(["error": "Nothing to send"], status: 400) }
             if let error = await backend.send(text: text, to: chat) { return .json(["error": error.description], status: 502) }
             return .json(["sent": true])
         case ("POST", "/api/send-file"):
-            guard let chat = request.query["chat"].flatMap(backend.clusterChat) else { return .json(["error": "No such chat in your clusters"], status: 404) }
+            guard let chat else { return Self.noChat }
             guard !request.body.isEmpty else { return .json(["error": "The file's empty"], status: 400) }
             let name = request.query["name"].map(Attachments.safeName) ?? "attachment"
             if let error = await backend.send(file: request.body, named: name, to: chat) { return .json(["error": error.description], status: 502) }
@@ -161,6 +167,8 @@ final class WebAccess {
             return .text(post ? 404 : 405, "Not found")
         }
     }
+
+    private static let noChat = WebResponse.json(["error": "No such chat in your clusters"], status: 404)
 
     /// The request carries a paired browser's key: and that browser's been seen now.
     private func known(_ request: WebRequest, at now: Date) -> Bool {

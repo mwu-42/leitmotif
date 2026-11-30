@@ -8,8 +8,8 @@ read "Keeping in step" at the end: leitmotif keeps changing, and that section is
 leitmotif is the owner's Messages app: a separate Mac app at `~/leitmotif`, installed as
 `~/Applications/leitmotif.app` (bundle id `local.leitmotif`). It reads the owner's iMessages and
 organises chats into **clusters**: groupings the owner names and fills ("School", "Family"), each chat
-marked when it has new messages. It also serves the same clusters to the owner's PC, and shows them in a glass tab on the left of Apple's
-Messages window (leitmotif's own notch, nothing to do with Oyl's). Clusters were called boards until entry 3.
+marked when it has new messages. It also serves the same clusters to the owner's PC, and shows them in a slim notch outside the left edge of
+Apple's Messages window (leitmotif's own notch, nothing to do with Oyl's). Clusters were called boards until entry 3.
 
 What it offers Oyl is a **read-only snapshot of the clusters**: each cluster's name, its chats (their ids,
 names and unread counts), and when each last changed. Oyl uses it for two things:

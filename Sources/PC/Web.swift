@@ -76,7 +76,8 @@ struct WebRequest: Equatable, Sendable {
         guard length <= bodyLimit else { return .tooLarge }
         let bodyStart = split.upperBound
         guard data.endIndex - bodyStart >= length else { return .waiting(request) }
-        request.body = Data(data[bodyStart..<bodyStart + length])
+        // A slice of what came in, not a copy of it (a file sent from the PC can be 100 MB).
+        request.body = data[bodyStart..<bodyStart + length]
         return .complete(request)
     }
 }
@@ -99,9 +100,6 @@ struct WebResponse: Equatable, Sendable {
     private static let reasons = [200: "OK", 204: "No Content", 206: "Partial Content", 416: "Range Not Satisfiable", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
                                   404: "Not Found", 405: "Method Not Allowed", 413: "Content Too Large", 421: "Misdirected Request",
                                   429: "Too Many Requests", 500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable"]
-
-    /// As it's sent.
-    var serialized: Data { head + body }
 
     /// Its status line and headers: kept off other pages (framed, or read by their scripts) and out of
     /// caches (unless it says otherwise).
@@ -158,21 +156,9 @@ enum Tailnet {
     /// it isn't installed or running. Slow: off the main thread. Private, as the address is.
     static func dnsName() -> String? {
         let tools = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
-        guard let tool = tools.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = ["status", "--json"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        let stuck = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: stuck)
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        stuck.cancel()
-        guard process.terminationStatus == 0,
-              let status = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], status["BackendState"] as? String == "Running",
+        guard let tool = tools.first(where: FileManager.default.isExecutableFile(atPath:)),
+              let result = try? Spawn.run(tool, ["status", "--json"], wait: 5), result.status == 0,
+              let status = (try? JSONSerialization.jsonObject(with: Data(result.output.utf8))) as? [String: Any], status["BackendState"] as? String == "Running",
               let me = status["Self"] as? [String: Any], var name = me["DNSName"] as? String, !name.isEmpty else { return nil }
         if name.hasSuffix(".") { name.removeLast() }
         return name.lowercased()
@@ -287,6 +273,8 @@ final class WebServer: @unchecked Sendable {
             case .failed:
                 connection.cancel()
             case .cancelled:
+                // An upload cut short isn't kept till the timers below go off.
+                received.data = Data()
                 self.open -= 1
                 self.from[source, default: 1] -= 1
                 if self.from[source] == 0 { self.from[source] = nil }
@@ -296,9 +284,10 @@ final class WebServer: @unchecked Sendable {
         }
         connection.start(queue: queue)
         // The head soon; the whole request in time; and an answer, however long, not for ever.
-        queue.asyncAfter(deadline: .now() + Self.headTime) { if !received.admitted { connection.cancel() } }
-        queue.asyncAfter(deadline: .now() + patience) { if !received.complete { connection.cancel() } }
-        queue.asyncAfter(deadline: .now() + patience + Self.answerTime) { connection.cancel() }
+        // Weak: a connection that's done isn't kept for the quarter hour these wait.
+        queue.asyncAfter(deadline: .now() + Self.headTime) { [weak connection] in if !received.admitted { connection?.cancel() } }
+        queue.asyncAfter(deadline: .now() + patience) { [weak connection] in if !received.complete { connection?.cancel() } }
+        queue.asyncAfter(deadline: .now() + patience + Self.answerTime) { [weak connection] in connection?.cancel() }
     }
 
     private func receive(_ connection: NWConnection, _ received: Received) {

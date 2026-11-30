@@ -15,7 +15,7 @@ struct RootView: View {
         VStack(spacing: 0) {
             TopBar(model: model, library: library)
             switch library.state {
-            case .notPermitted: AccessBanner(model: model, library: library)
+            case .notPermitted: AccessBanner(model: model)
             case let .unexpected(why): Banner(symbol: "exclamationmark.triangle", title: "leitmotif couldn't make sense of Messages' database",
                                               detail: "Your clusters are kept. (\(why))") { EmptyView() }
             default: EmptyView()
@@ -102,8 +102,7 @@ struct Banner<Actions: View>: View {
 }
 
 struct AccessBanner: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject var library: Library
+    let model: AppModel
 
     var body: some View {
         Banner(symbol: "lock", title: "leitmotif can't read your messages yet",
@@ -160,17 +159,16 @@ struct ClusterColumn: View {
     @Local private var dropping = false
     @FocusState private var naming: Bool
 
-    var chats: [Chat] { library.chats(on: cluster) }
-
     var body: some View {
+        let own = library.chats(on: cluster, sub: nil)
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider().opacity(0.5)
             ScrollView(.vertical) {
                 VStack(spacing: 1) {
-                    ForEach(library.chats(on: cluster, sub: nil)) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster, sub: nil) }
+                    ForEach(own) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster, sub: nil) }
                     ForEach(cluster.subclusters) { sub in SubclusterSection(model: model, library: library, cluster: cluster, sub: sub, column: $dropping) }
-                    if chats.isEmpty, cluster.subclusters.isEmpty {
+                    if own.isEmpty, cluster.subclusters.isEmpty {
                         Text(cluster.chats.isEmpty ? "No chats in this cluster yet." : library.readable ? "Its chats are gone from Messages." : "Its chats show once leitmotif can read Messages.")
                             .font(.system(size: 12)).foregroundStyle(.secondary).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -217,7 +215,7 @@ struct ClusterColumn: View {
                     .draggable(Drop.cluster + cluster.id) { DragChip(name: cluster.name, symbol: "rectangle.split.3x1") }
             }
             Spacer(minLength: 4)
-            let unread = chats.reduce(0) { $0 + $1.unread }
+            let unread = library.chats(on: cluster).reduce(0) { $0 + $1.unread }
             if unread > 0 { Count(unread) }
             Menu {
                 Button("Add chats…") { model.sheet = .addChats(cluster: cluster.id, sub: nil) }
@@ -608,13 +606,15 @@ struct AddChats: View {
 
     /// Every chat to offer, most recent first: those in no other cluster, then those that are (with which).
     var found: (fresh: [Chat], elsewhere: [(Chat, String)]) {
-        let words = query.lowercased().split(separator: " ")
+        let words = query.lowercased().split(separator: " ").map { (text: $0, digits: $0.filter(\.isNumber)) }
+        // A chat's numbers are put together only when a word has digits to look for.
+        let numeric = words.contains { !$0.digits.isEmpty }
         let skip = already ?? []
         let offered = library.chats.filter { chat in
             guard !skip.contains(chat.id) else { return false }
             guard !words.isEmpty else { return true }
-            let name = chat.name.lowercased(), digits = chat.handles.joined(separator: " ").filter(\.isNumber)
-            return words.allSatisfy { name.contains($0) || (!$0.filter(\.isNumber).isEmpty && digits.contains($0.filter(\.isNumber))) }
+            let name = chat.name.lowercased(), digits = numeric ? chat.handles.joined(separator: " ").filter(\.isNumber) : ""
+            return words.allSatisfy { name.contains($0.text) || (!$0.digits.isEmpty && digits.contains($0.digits)) }
         }
         let others = library.store.clusters.filter { $0.id != clusterID }
         var fresh: [Chat] = [], elsewhere: [(Chat, String)] = []

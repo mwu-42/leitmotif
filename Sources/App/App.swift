@@ -120,7 +120,7 @@ final class AppModel: ObservableObject {
     /// Puts the clusters' window away and goes back to the notch on Messages.
     var backToNotch: () -> Void = {}
 
-    enum Sheet: Identifiable, Equatable {
+    enum Sheet: Identifiable {
         case addChats(cluster: String, sub: String?), settings, chat(String)
         var id: String {
             switch self {

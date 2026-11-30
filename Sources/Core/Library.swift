@@ -32,8 +32,8 @@ final class Library: ObservableObject {
     private var byID: [String: Chat] = [:]
     private var signature: [Int64]?
     private var reading = false
-    private var readAgain = false
-    private var readAgainForced = false
+    /// A read asked for while one was going (true: forced), made once it's done.
+    private var readAgain: Bool?
     /// Each chat's newest messages as last read, and when the whole database was last read for them.
     private var newest: Newest?
     private var wholeRead = Date.distantPast
@@ -83,8 +83,7 @@ final class Library: ObservableObject {
         let wholeDue = state == .readable && Date().timeIntervalSince(wholeRead) >= 600
         guard force || wholeDue || now == nil || now != signature || state == .unknown || state == .notPermitted else { return }
         if reading {
-            readAgain = true
-            readAgainForced = readAgainForced || force
+            readAgain = readAgain == true || force
             return
         }
         reading = true
@@ -102,7 +101,6 @@ final class Library: ObservableObject {
         let since = whole ? nil : sinceForRead()
         let now = MessagesReader.signature(of: reader.url)
         let result = await Task.detached { Result { () throws(ReadError) -> (chats: [Chat], newest: Newest) in try reader.chats(names: names, since: since) } }.value
-        reading = true
         take(result, signature: now, whole: since == nil)
     }
 
@@ -141,10 +139,8 @@ final class Library: ObservableObject {
             state = next
         }
         writeSnapshot()
-        if readAgain {
-            let forced = readAgainForced
-            readAgain = false
-            readAgainForced = false
+        if let forced = readAgain {
+            readAgain = nil
             refresh(force: forced)
         }
     }

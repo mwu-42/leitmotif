@@ -9,7 +9,7 @@ mkdir -p build/test
 rm -f build/test/leitmotif-tests
 compiled=0
 # shellcheck disable=SC2046
-swiftc -Onone -swift-version 5 -parse-as-library \
+swiftc -Onone -j "$(sysctl -n hw.ncpu)" -swift-version 5 -parse-as-library \
     -target "$(uname -m)-apple-macos26.0" \
     $(find Sources/Core Sources/PC Tests -name '*.swift' | sort) \
     -o build/test/leitmotif-tests > build/test/compile.log 2>&1 || compiled=$?

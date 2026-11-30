@@ -146,8 +146,10 @@ struct MessagesReader: Sendable {
         try db.rows("SELECT ROWID, guid, chat_identifier, display_name, style, properties FROM chat WHERE IFNULL(is_archived, 0) = 0") { row in
             guard let guid = row.text(1), let identifier = row.text(2), !identifier.isEmpty else { return }
             let name = row.text(3).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-            rows[row.int(0)] = RowChat(rowid: row.int(0), guid: guid, identifier: identifier, displayName: name, isGroup: row.int(4) == 43,
-                                       properties: row.blob(5))
+            let isGroup = row.int(4) == 43
+            // Only a group's properties are ever looked at (for its photo).
+            rows[row.int(0)] = RowChat(rowid: row.int(0), guid: guid, identifier: identifier, displayName: name, isGroup: isGroup,
+                                       properties: isGroup ? row.blob(5) : nil)
         }
         try db.rows("SELECT chj.chat_id, h.id FROM chat_handle_join chj JOIN handle h ON h.ROWID = chj.handle_id") { row in
             guard let handle = row.text(1) else { return }
@@ -189,7 +191,8 @@ struct MessagesReader: Sendable {
             """) { row in rows[row.int(0)]?.unread = Int(row.int(1)) }
 
         var merged: [String: Chat] = [:]
-        let ordered = rows.values.sorted { (newest.chats[$0.rowid]?.changed ?? 0, $0.rowid) > (newest.chats[$1.rowid]?.changed ?? 0, $1.rowid) }
+        // Sorted on keys taken out first (no lookups inside the comparison).
+        let ordered = rows.values.map { (key: (newest.chats[$0.rowid]?.changed ?? 0, $0.rowid), row: $0) }.sorted { $0.key > $1.key }.map(\.row)
         for row in ordered {
             let key = row.identifier.lowercased()
             var chat = merged[key] ?? Chat(id: Ids.chat(identifier: key, salt: salt), guids: [], rowids: [], identifier: row.identifier,
@@ -204,11 +207,12 @@ struct MessagesReader: Sendable {
             chat.incoming = max(chat.incoming, newest.chats[row.rowid]?.incoming.map(Self.date))
             merged[key] = chat
         }
+        // Sorted on keys taken out first: sorting on the chats' own fields took several times as long.
         let chats = merged.values.map { chat in
             var chat = chat
             chat.name = names.chatName(chat)
-            return chat
-        }.sorted { ($0.changed ?? .distantPast, $0.id) > ($1.changed ?? .distantPast, $1.id) }
+            return (key: (chat.changed ?? .distantPast, chat.id), chat: chat)
+        }.sorted { $0.key > $1.key }.map(\.chat)
         return (chats, newest)
     }
 

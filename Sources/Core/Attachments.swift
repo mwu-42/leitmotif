@@ -6,10 +6,10 @@ import UniformTypeIdentifiers
 /// to the PC's browser is in Sources/PC/AttachmentsWeb.swift.)
 enum Attachments {
     static func kind(mime: String?, uti: String?) -> String {
-        let mime = mime?.lowercased() ?? ""
-        if mime.hasPrefix("image/") || uti.map({ UTType($0)?.conforms(to: .image) ?? false }) == true { return "image" }
-        if mime.hasPrefix("video/") || uti.map({ UTType($0)?.conforms(to: .movie) ?? false }) == true { return "video" }
-        if mime.hasPrefix("audio/") || uti.map({ UTType($0)?.conforms(to: .audio) ?? false }) == true { return "audio" }
+        let mime = mime?.lowercased() ?? "", type = uti.flatMap { UTType($0) }
+        if mime.hasPrefix("image/") || type?.conforms(to: .image) == true { return "image" }
+        if mime.hasPrefix("video/") || type?.conforms(to: .movie) == true { return "video" }
+        if mime.hasPrefix("audio/") || type?.conforms(to: .audio) == true { return "audio" }
         return "file"
     }
 

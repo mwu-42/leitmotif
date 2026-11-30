@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import ImageIO
 import Network
@@ -192,7 +191,7 @@ enum Tests {
             } else { check(false, "an odd query (\(odd)) read") }
         }
         check(WebRequest.parse(Data("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".utf8), bodyLimit: limit) == .bad, "no chunked bodies")
-        let html = String(decoding: WebResponse(status: 200, type: "text/html; charset=utf-8").serialized, as: UTF8.self)
+        let html = String(decoding: WebResponse(status: 200, type: "text/html; charset=utf-8").head, as: UTF8.self)
         check(html.contains("script-src 'self'") && html.contains("X-Frame-Options: DENY"), "the page's policy")
         check(Tailnet.isTailnet([100, 64, 0, 1]) && Tailnet.isTailnet([100, 127, 255, 255]), "tailnet range")
         check(!Tailnet.isTailnet([100, 128, 0, 1]) && !Tailnet.isTailnet([192, 168, 1, 2]), "outside it")
@@ -280,10 +279,10 @@ enum Tests {
         let words = "가 é café"
         let echoed = try? Spawn.run("/usr/bin/printf", ["%s", words], wait: 5)
         check(echoed.map { Array($0.output.unicodeScalars) == Array(words.unicodeScalars) } == true, "text reaches a program unchanged (composed)")
-        check((try? Spawn.run("/bin/sleep", ["5"], wait: 0.3))?.timedOut == true, "a program that takes too long is stopped")
+        check((try? Spawn.run("/bin/sleep", ["5"], wait: 0.1))?.timedOut == true, "a program that takes too long is stopped")
         // Off the main thread too (Swift's own threads block SIGTERM, which the child mustn't inherit).
         let started = Date()
-        let offMain = await Task.detached { try? Spawn.run("/bin/sleep", ["5"], wait: 0.3) }.value
+        let offMain = await Task.detached { try? Spawn.run("/bin/sleep", ["5"], wait: 0.1) }.value
         check(offMain?.timedOut == true && Date().timeIntervalSince(started) < 3, "and stopped when started off the main thread")
         check(!Sender.withoutNUL("a\u{0}\u{301}b\u{0}\u{FE0F}c").unicodeScalars.contains("\u{0}"), "every NUL taken out, accent after it or not")
         let folder = scratch.appendingPathComponent("outgoing", isDirectory: true)
@@ -296,7 +295,7 @@ enum Tests {
 
     struct World {
         let db: Synthetic
-        var alexAny: Int64 = 0, alexSMS: Int64 = 0, study: Int64 = 0, trio: Int64 = 0
+        var alexAny: Int64 = 0, study: Int64 = 0
         var image: Int64 = 0, trioImage: Int64 = 0
     }
 
@@ -306,8 +305,8 @@ enum Tests {
         let alex = db.handle("+15550001111"), sam = db.handle("sam@example.invalid"), jordan = db.handle("+15550003333")
         let riley = db.handle("5550004444"), other = db.handle("+15550009999")
         world.alexAny = db.chat("any;-;+15550001111", identifier: "+15550001111", handles: [alex], lastRead: db.now.addingTimeInterval(-3600))
-        world.alexSMS = db.chat("SMS;-;+15550001111", identifier: "+15550001111", handles: [alex])
-        db.message(in: world.alexSMS, from: alex, "old sms", ago: 86_400 * 30)
+        let alexSMS = db.chat("SMS;-;+15550001111", identifier: "+15550001111", handles: [alex])
+        db.message(in: alexSMS, from: alex, "old sms", ago: 86_400 * 30)
         db.message(in: world.alexAny, from: alex, "phantom: left unread before the last one read", ago: 7200, read: false)
         db.message(in: world.alexAny, from: nil, "good", ago: 5000)
         db.message(in: world.alexAny, from: alex, "how are you 👋", ago: 1800, read: false, body: true)
@@ -322,8 +321,8 @@ enum Tests {
         db.message(in: world.study, from: jordan, nil, ago: 500, read: false, itemType: 2)
         db.message(in: world.study, from: nil, "sure", ago: 400)
 
-        world.trio = db.chat("any;+;chat200", identifier: "chat200", group: true, handles: [alex, jordan, riley])
-        let yo = db.message(in: world.trio, from: riley, "yo", ago: 100_000)
+        let trio = db.chat("any;+;chat200", identifier: "chat200", group: true, handles: [alex, jordan, riley])
+        let yo = db.message(in: trio, from: riley, "yo", ago: 100_000)
         world.trioImage = db.attach(to: yo, file: heic, mime: "image/heic", uti: "public.heic", name: "IMG_0002.HEIC")
 
         let archived = db.chat("any;-;+15550009999", identifier: "+15550009999", handles: [other], archived: true)
@@ -721,10 +720,11 @@ enum Tests {
             var upload = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/send-file?chat=x&name=a.bin")!)
             upload.httpMethod = "POST"
             upload.setValue("1", forHTTPHeaderField: "X-Leitmotif")
+            // A line cut mid-upload can leave URLSession waiting out its 60 s default.
+            upload.timeoutInterval = 2
             // Turned away on its head (unpaired), before its 8 MB are read: an answer, or the line cut.
-            if let (_, big) = try? await session.upload(for: upload, from: Data(count: 8 << 20)) {
-                check((big as? HTTPURLResponse)?.statusCode == 401, "an unpaired upload is turned away")
-            }
+            let big = try? await session.upload(for: upload, from: Data(count: 8 << 20))
+            check(big.map { ($0.1 as? HTTPURLResponse)?.statusCode == 401 } ?? true, "an unpaired upload is turned away")
             let (_, after) = try await session.data(from: URL(string: "http://127.0.0.1:\(port)/")!)
             check((after as? HTTPURLResponse)?.statusCode == 200, "and the server carries on")
         } catch {

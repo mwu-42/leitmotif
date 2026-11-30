@@ -120,7 +120,7 @@ button.plain:disabled { opacity: .4; cursor: default; }
 "use strict";
 const $ = (id) => document.getElementById(id);
 const fresh = () => ({ clusters: [], seen: "", open: null, openChanged: null, messages: [], more: false, cursor: null,
-  pending: [], files: [], drafts: {}, media: new Map(), stick: true, loading: false, earlier: false });
+  pending: [], files: [], drafts: {}, media: new Map(), stick: true, earlier: false });
 let state = fresh();
 const POLL = 3000;
 const PAGE = "__PAGE__";
@@ -156,7 +156,7 @@ async function tryPair() {
   if (pairing || code.length !== 6 || code === lastTried) return;
   pairing = true;
   try {
-    const response = await fetch("/api/pair", { method: "POST", headers: { "X-Leitmotif": "1", "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+    const response = await api("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
     if (response.ok) { lastTried = ""; $("code").value = ""; $("pair-err").textContent = ""; showApp(); poll(); return; }
     lastTried = code;
     const answer = await response.json().catch(() => ({}));
@@ -240,15 +240,19 @@ async function poll() {
     // A new leitmotif on the Mac: this page loads its new self.
     const page = response.headers.get("X-Leitmotif-Page");
     if (page && page !== PAGE) { location.reload(); return; }
-    const answer = await response.json();
+    // Read and drawn again only when something's changed (the Mac sends the same text till then), so a
+    // chat that has the keyboard's focus keeps it.
+    const seen = await response.text();
+    if (seen !== state.seen) {
+      const answer = JSON.parse(seen);
+      state.seen = seen;
+      state.clusters = answer.clusters || [];
+      $("note").style.display = answer.readable ? "none" : "block";
+      $("note").textContent = answer.readable ? "" : "leitmotif can't read Messages on the Mac yet: it needs Full Disk Access there.";
+      renderClusters();
+    }
     showApp();
-    state.clusters = answer.clusters || [];
-    $("note").style.display = answer.readable ? "none" : "block";
-    $("note").textContent = answer.readable ? "" : "leitmotif can't read Messages on the Mac yet: it needs Full Disk Access there.";
     $("status").textContent = "Live";
-    // Drawn again only when something's changed, so a chat that has the keyboard's focus keeps it.
-    const seen = JSON.stringify(state.clusters);
-    if (seen !== state.seen) { state.seen = seen; renderClusters(); }
     if (state.open) {
       const chat = findChat(state.open.id);
       if (!chat) closeChat();
@@ -269,9 +273,7 @@ async function openChat(chat) {
   state.media = new Map();
   state.stick = true;
   // Files chosen for one chat never go to another.
-  state.files = [];
-  $("file").value = "";
-  $("files").style.display = "none";
+  clearFiles();
   text.value = state.drafts[chat.id] || "";
   text.style.height = "auto";
   $("chat-name").textContent = chat.name;
@@ -281,6 +283,8 @@ async function openChat(chat) {
   await loadMessages(false);
   text.focus();
 }
+
+function clearFiles() { state.files = []; $("file").value = ""; $("files").style.display = "none"; }
 
 function closeChat() {
   if (state.open) state.drafts[state.open.id] = text.value;
@@ -404,19 +408,13 @@ function attachment(a, mine) {
     link.rel = "noopener";
     link.append(img);
     bubble.append(link);
-  } else if (a.kind === "video") {
-    const video = el("video");
-    video.src = src;
-    video.controls = true;
-    video.preload = "metadata";
-    video.addEventListener("error", broken);
-    bubble.append(video);
-  } else if (a.kind === "audio") {
-    const audio = el("audio");
-    audio.src = src;
-    audio.controls = true;
-    audio.addEventListener("error", broken);
-    bubble.append(audio);
+  } else if (a.kind === "video" || a.kind === "audio") {
+    const media = el(a.kind);
+    media.src = src;
+    media.controls = true;
+    media.preload = "metadata";
+    media.addEventListener("error", broken);
+    bubble.append(media);
   } else {
     const link = el("a", "", "📎 " + a.name);
     link.href = src;
@@ -447,9 +445,7 @@ $("send").addEventListener("submit", async (e) => {
   text.value = "";
   text.style.height = "auto";
   delete state.drafts[chat.id];
-  state.files = [];
-  $("file").value = "";
-  $("files").style.display = "none";
+  clearFiles();
   const jobs = files.map((f) => ({ label: "📎 " + f.name, file: true, run: () => api("/api/send-file?chat=" + encodeURIComponent(chat.id) + "&name=" + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f }) }));
   if (body) jobs.push({ label: body, run: () => api("/api/send?chat=" + encodeURIComponent(chat.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: body }) }) });
   for (const job of jobs) {

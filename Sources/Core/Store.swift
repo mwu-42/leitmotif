@@ -153,7 +153,7 @@ enum Ids {
     static func random(_ count: Int) -> String {
         var bytes = [UInt8](repeating: 0, count: count)
         _ = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
-        return bytes.map { String(format: "%02x", $0) }.joined()
+        return hex(bytes)
     }
 
     /// A chat's id: opaque (a salted hash of its identifier, which is a phone number or an address
@@ -161,12 +161,16 @@ enum Ids {
     /// iMessage chats, which Messages shows as one.
     static func chat(identifier: String, salt: String) -> String {
         let digest = SHA256.hash(data: Data((salt + "|" + identifier.lowercased()).utf8))
-        return "c" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "c" + hex(digest.prefix(8))
     }
 
     static func cluster() -> String { "b" + random(6) }
 
     static func sha256(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        hex(SHA256.hash(data: Data(text.utf8)))
     }
+
+    /// Bytes as lowercase hex. Not String(format:), which is several times slower, and this runs for every
+    /// chat on every read.
+    static func hex(_ bytes: some Sequence<UInt8>) -> String { bytes.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined() }
 }

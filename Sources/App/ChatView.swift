@@ -4,7 +4,7 @@ import SwiftUI
 /// Replying from leitmotif: a chat's latest messages, and a box to send text and files from. It goes
 /// through Messages itself (the first time, macOS asks whether leitmotif may control Messages).
 struct ChatView: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
     let chatID: String
     @Local private var messages: [MessageItem] = []

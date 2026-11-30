@@ -22,7 +22,6 @@ final class WebController: ObservableObject {
     private let library: Library
     private var server: WebServer?
     private var bound: String?
-    private var name: String?
     private var timer: Timer?
     private var ending: Timer?
     private var observers: [Any] = []
@@ -104,7 +103,6 @@ final class WebController: ObservableObject {
     /// address to type.
     private func named(_ name: String?, for address: String) {
         guard bound == address, let name else { return }
-        self.name = name
         var hosts: Set<String> = [address, name]
         if let short = name.split(separator: ".").first { hosts.insert(String(short)) }
         access.hosts = hosts
@@ -115,7 +113,6 @@ final class WebController: ObservableObject {
         server?.stop()
         server = nil
         bound = nil
-        name = nil
     }
 
     /// The numeric address too, for when the name doesn't resolve on the PC.
@@ -132,7 +129,6 @@ final class WebController: ObservableObject {
 
     func stopPairing() {
         access.stopPairing()
-        pairing = nil
         ending?.invalidate()
     }
 

@@ -38,7 +38,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 
 # shellcheck disable=SC2086
-swiftc -O -swift-version 5 -parse-as-library \
+swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 -parse-as-library \
     -target "$(uname -m)-apple-macos26.0" ${flags[@]+"${flags[@]}"} \
     $sources \
     -o "$APP/Contents/MacOS/leitmotif"

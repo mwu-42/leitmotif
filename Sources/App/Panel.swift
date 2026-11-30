@@ -59,7 +59,7 @@ final class PanelController {
             return
         }
         if following == nil {
-            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow(pid) } }
+            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.update() } }
             timer.tolerance = 0.01
             RunLoop.main.add(timer, forMode: .common)
             following = timer
@@ -68,6 +68,8 @@ final class PanelController {
     }
 
     private func hide() {
+        // Already hidden: nothing to publish (it's called each tick while Messages has no room for it).
+        guard last != nil || notch.isOpen else { return }
         panel?.orderOut(nil)
         shrinking?.cancel()
         notch.isOpen = false
@@ -127,7 +129,6 @@ final class PanelController {
     }
 
     private func follow(_ pid: pid_t) {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return update() }
         guard let window = Self.messagesWindow(pid) else { return hide() }
         let screens = NSScreen.screens.map(\.visibleFrame)
         guard let tab = Notch.place(beside: window, screens: screens, open: false),
@@ -158,7 +159,8 @@ final class PanelController {
         layout(tab, popped, open)
         // Only where the notch is drawn takes clicks; its window's empty corners let them through.
         let shown = notch.isOpen ? (open?.frame ?? popped.frame) : (notch.hovering ? popped.frame : tab.frame)
-        panel?.ignoresMouseEvents = !shown.insetBy(dx: -2, dy: -2).contains(pointer)
+        let ignores = !shown.insetBy(dx: -2, dy: -2).contains(pointer)
+        if panel?.ignoresMouseEvents != ignores { panel?.ignoresMouseEvents = ignores }
     }
 
     /// The window: the folded notch's place, or (spread) the drawer's, with room for the shadow on the
@@ -171,13 +173,14 @@ final class PanelController {
         var rects = NotchModel.Rects(tab: inside(tab.frame), pop: inside(popped.frame), open: inside(open?.frame ?? popped.frame))
         if !spread { rects.open = rects.pop }
         let panel = self.panel ?? make()
-        if notch.rects != rects || panel.frame != canvas {
-            // The window and where the shape is in it change together, so the shape stays put on screen.
+        // The window and where the shape is in it change together, so the shape stays put on screen
+        // (dragging Messages moves only the window: the rects aren't set again, which would redraw the notch).
+        if notch.rects != rects {
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) { notch.rects = rects }
-            panel.setFrame(canvas, display: true)
         }
+        if panel.frame != canvas { panel.setFrame(canvas, display: true) }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -207,14 +210,15 @@ final class PanelController {
     /// biggest ordinary window on screen (not its Settings window, or a sheet), big enough to be the
     /// conversation window.
     static func messagesWindow(_ pid: pid_t) -> NSRect? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        // As NSDictionary, not [String: Any]: bridging every window's dictionary, twenty times a second, costs far more.
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [NSDictionary] else { return nil }
         let primary = NSScreen.screens.first?.frame.height ?? 0
         var best: CGRect?
         for info in list {
-            guard info[kCGWindowOwnerPID as String] as? pid_t == pid, info[kCGWindowLayer as String] as? Int == 0,
-                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0,
-                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
-                  let cg = CGRect(dictionaryRepresentation: bounds as CFDictionary), cg.width >= 300, cg.height >= 200 else { continue }
+            guard info[kCGWindowOwnerPID] as? pid_t == pid, info[kCGWindowLayer] as? Int == 0,
+                  (info[kCGWindowAlpha] as? Double ?? 1) > 0,
+                  let bounds = info[kCGWindowBounds] as? NSDictionary,
+                  let cg = CGRect(dictionaryRepresentation: bounds), cg.width >= 300, cg.height >= 200 else { continue }
             if best.map({ cg.width * cg.height > $0.width * $0.height }) ?? true { best = cg }
         }
         return best.map { NSRect(x: $0.minX, y: primary - $0.maxY, width: $0.width, height: $0.height) }
@@ -322,7 +326,7 @@ struct NotchView: View {
 /// spreads out (the others stay stacked) to show all its chats.
 struct Drawer: View {
     @ObservedObject var notch: NotchModel
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
     @Namespace private var faces
 
@@ -368,7 +372,7 @@ struct Drawer: View {
 /// cluster) its sub-clusters, each stacked in turn.
 struct ClusterStack: View {
     @ObservedObject var notch: NotchModel
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
     let cluster: Cluster
     /// A sub-cluster of `cluster`, drawn within it (nil: the cluster itself).
@@ -383,11 +387,10 @@ struct ClusterStack: View {
     var id: String { sub?.id ?? cluster.id }
     var name: String { sub?.name ?? cluster.name }
     var isSpread: Bool { sub.map { !notch.closedSubs.contains($0.id) } ?? (notch.expanded == cluster.id) }
-    /// What's spread out shows only its own chats (its sub-clusters stack below them); the pile, all of them.
-    var own: [Chat] { library.chats(on: cluster, sub: sub?.id) }
-    var all: [Chat] { sub == nil ? library.chats(on: cluster) : own }
-
     var body: some View {
+        // What's spread out shows only its own chats (its sub-clusters stack below them); the pile, all of them.
+        let own = library.chats(on: cluster, sub: sub?.id)
+        let all = sub == nil ? library.chats(on: cluster) : own
         let unread = all.reduce(0) { $0 + $1.unread }
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
@@ -460,8 +463,8 @@ struct ClusterStack: View {
 /// A chat as a pinned conversation: its round face (a group's photo, or initials), its new messages'
 /// count on it, and its name below. Choosing it opens it in Messages and folds the notch.
 struct Face: View {
-    @ObservedObject var notch: NotchModel
-    @ObservedObject var model: AppModel
+    let notch: NotchModel
+    let model: AppModel
     @ObservedObject var library: Library
     let chat: Chat
     let faces: Namespace.ID
@@ -495,16 +498,10 @@ struct Face: View {
         .frame(width: Self.cell)
         .contentShape(Rectangle())
         .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
-        .onTapGesture {
-            model.open(chat)
-            notch.chose()
-        }
+        .onTapGesture(perform: choose)
         .help(chat.unread > 0 ? "\(chat.name): \(chat.unread) new" : chat.name)
         .contextMenu {
-            Button("Open in Messages") {
-                model.open(chat)
-                notch.chose()
-            }
+            Button("Open in Messages", action: choose)
             Button("Reply in leitmotif…") {
                 model.showClusters()
                 model.sheet = .chat(chat.id)
@@ -514,7 +511,12 @@ struct Face: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(chat.name + (chat.unread > 0 ? ", \(chat.unread) new" : ""))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.open(chat); notch.chose() }
+        .accessibilityAction(.default, choose)
+    }
+
+    private func choose() {
+        model.open(chat)
+        notch.chose()
     }
 }
 
@@ -541,7 +543,6 @@ struct FaceCircle: View {
     @Local private var image: CGImage?
 
     var body: some View {
-        let photo = library.photo(for: chat)
         ZStack {
             if let image {
                 Image(decorative: image, scale: 2).resizable().scaledToFill()
@@ -551,7 +552,8 @@ struct FaceCircle: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
-        .task(id: "\(photo?.path ?? "")|\(library.photoVersion)") { image = await Photos.thumbnail(photo) }
+        // A chosen photo comes or goes only with photoVersion: the disk is looked at then, not on each redraw.
+        .task(id: "\(chat.id)|\(chat.photo?.path ?? "")|\(library.photoVersion)") { image = await Photos.thumbnail(library.photo(for: chat)) }
     }
 }
 

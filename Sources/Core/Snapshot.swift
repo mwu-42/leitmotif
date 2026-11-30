@@ -92,12 +92,10 @@ struct Snapshot: Codable, Equatable, Sendable {
     static func read(_ url: URL) -> Snapshot? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) } }
 
     /// Written to `url` only if its contents differ from what's there (Oyl watches the file), keeping
-    /// the old `updated` otherwise. True if it wrote.
-    @discardableResult
-    func write(to url: URL) throws -> Bool {
-        if let kept = Snapshot.read(url), kept.sameContents(as: self) { return false }
+    /// the old `updated` otherwise.
+    func write(to url: URL) throws {
+        if let kept = Snapshot.read(url), kept.sameContents(as: self) { return }
         try Files.write(data, to: url)
-        return true
     }
 }
 

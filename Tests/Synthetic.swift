@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import SQLite3
 
@@ -51,7 +50,10 @@ final class Synthetic {
             """)
     }
 
-    deinit { sqlite3_close(db) }
+    deinit {
+        prepared.values.forEach { sqlite3_finalize($0) }
+        sqlite3_close(db)
+    }
 
     func exec(_ sql: String) {
         var error: UnsafeMutablePointer<CChar>?
@@ -61,10 +63,16 @@ final class Synthetic {
         }
     }
 
+    /// Each insert's statement, prepared once: the big database makes 200,000 rows with the same two.
+    private var prepared: [String: OpaquePointer] = [:]
+
     private func insert(_ sql: String, _ values: [Any?]) -> Int64 {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { fatalError(String(cString: sqlite3_errmsg(db))) }
-        defer { sqlite3_finalize(statement) }
+        var statement = prepared[sql]
+        if statement == nil {
+            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { fatalError(String(cString: sqlite3_errmsg(db))) }
+            prepared[sql] = statement
+        }
+        defer { sqlite3_reset(statement) }
         for (index, value) in values.enumerated() {
             let place = Int32(index + 1)
             switch value {
