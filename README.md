@@ -18,6 +18,14 @@ your iPhone clears its mark here within a second or two.
 
 **Opening a chat.** Clicking a chat opens it in Messages, at its newest message.
 
+**Replying.** Right-click a chat and choose Reply here to read its latest messages in leitmotif and answer
+without leaving it: type and press Return (or ⌘Return), and attach files with the paperclip. leitmotif sends
+through Messages itself, by AppleScript, as BlueBubbles does without its Private API: to the chat by its id,
+and for a one-to-one chat, failing that, to the person on iMessage. The first time, macOS asks whether
+leitmotif may control Messages. A file is first copied into a folder of leitmotif's own in Messages'
+attachments folder (`~/Library/Messages/Attachments/leitmotif`), which Messages sends from without copying
+again, so those copies are kept, as Messages' own are.
+
 **Reading Messages.** Apple has no Messages API, so leitmotif reads Messages' own database
 (`~/Library/Messages/chat.db`), only ever reading it, as BlueBubbles does. It looks at the database every
 second and reads it again only when it has changed. Each read opens it, reads, and closes it again, so it never
@@ -55,7 +63,7 @@ until you turn it on, and the page stops when Tailscale isn't running.
 **Privacy.** Your messages, names and numbers stay on your devices. leitmotif's logs hold only ids (a chat's
 id is a salted hash, never its number) and counts. Its files are readable by you alone.
 
-**Not yet.** Replying from the Mac's own window, and the panel beside Messages, come next. There will be no reactions,
+**Not yet.** The panel beside Messages comes next. There will be no reactions,
 edits, unsending, typing indicators or marking as read: those need BlueBubbles' Private API, which needs
 System Integrity Protection off.
 

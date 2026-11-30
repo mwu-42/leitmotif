@@ -344,6 +344,18 @@ enum Tests {
         let samURL = await library.messagesURL(for: library.chats[3])
         check(samURL?.absoluteString == "imessage:sam@example.invalid", "a person's chat with no messages yet")
 
+        // Sending a file from this Mac: copied first to where Messages sends from (a dry run).
+        let mine = home.appendingPathComponent("notes.txt")
+        try? Data("hello".utf8).write(to: mine)
+        check(await library.send(copyOf: mine, to: alex) == nil, "a file from the Mac sent (dry run)")
+        if let path = dry.plans.last?.arguments.last {
+            check(dry.plans.last?.script == Sender.fileToChat && path.hasPrefix(home.appendingPathComponent("outgoing").path)
+                  && path.hasSuffix("/notes.txt") && (try? Data(contentsOf: URL(fileURLWithPath: path))) == Data("hello".utf8), "copied, then sent")
+        }
+        check(await library.send(text: "  ", to: alex) != nil, "nothing to send from the Mac either")
+        let sentBefore = dry.plans.count
+        check(await library.send(text: "hi", to: alex) == nil && dry.plans.count == sentBefore + 1, "text from the Mac (dry run)")
+
         let blocked = Library(storeURL: home.appendingPathComponent("b.json"), snapshotURL: home.appendingPathComponent("b-boards.json"),
                               chatDB: scratch.appendingPathComponent("nowhere/chat.db"), runner: dry)
         await blocked.reload()

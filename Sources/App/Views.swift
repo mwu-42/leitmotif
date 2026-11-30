@@ -39,6 +39,7 @@ struct RootView: View {
             switch sheet {
             case let .addChats(board): AddChats(model: model, library: library, boardID: board)
             case .settings: SettingsView(model: model, library: library)
+            case let .chat(chat): ChatView(model: model, library: library, chatID: chat)
             }
         }
     }
@@ -289,6 +290,7 @@ struct ChatRow: View {
         .draggable(board.id + "|" + chat.id)
         .help(chat.unread > 0 ? "\(chat.unread) new: click to open in Messages" : "Click to open in Messages")
         .contextMenu {
+            Button("Reply here…") { model.sheet = .chat(chat.id) }
             Button("Open in Messages") { model.open(chat) }
             let others = library.store.boards.filter { $0.id != board.id }
             if !others.isEmpty {

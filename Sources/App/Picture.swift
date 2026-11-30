@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// `leitmotif __snapshot <file.png> [boards|settings|add:<n>] [dark] [contacts]`: draws the window (or
+/// `leitmotif __snapshot <file.png> [boards|settings|add:<n>|chat:<n>] [dark] [contacts]`: draws the window (or
 /// a sheet) into a picture without showing anything: no Dock icon, no window on screen, nothing brought
 /// forward. Only with a scratch `LEITMOTIF_HOME` and a synthetic `LEITMOTIF_CHATDB` (make one with
 /// `build/test/leitmotif-tests --demo`). Never asks for Contacts or sends anything.
@@ -35,6 +35,11 @@ enum Picture {
                 guard library.store.boards.indices.contains(index) else { return 2 }
                 root = AnyView(AddChats(model: model, library: library, boardID: library.store.boards[index].id))
                 size = NSSize(width: 440, height: 540)
+            case let one where one.hasPrefix("chat:"):
+                let index = Int(one.dropFirst(5)) ?? 0
+                guard library.chats.indices.contains(index) else { return 2 }
+                root = AnyView(ChatView(model: model, library: library, chatID: library.chats[index].id))
+                size = NSSize(width: 480, height: 600)
             default:
                 root = AnyView(RootView(model: model, library: library))
             }

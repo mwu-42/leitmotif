@@ -73,11 +73,12 @@ final class AppModel: ObservableObject {
     @Published var renaming: String?
 
     enum Sheet: Identifiable, Equatable {
-        case addChats(board: String), settings
+        case addChats(board: String), settings, chat(String)
         var id: String {
             switch self {
             case let .addChats(board): return "add-" + board
             case .settings: return "settings"
+            case let .chat(chat): return "chat-" + chat
             }
         }
     }
