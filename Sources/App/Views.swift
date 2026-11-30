@@ -192,7 +192,7 @@ struct ClusterColumn: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12).fill(Theme.column))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(dropping ? Color.accentColor : Theme.line, lineWidth: dropping ? 2 : 1))
-        .dropDestination(for: String.self) { items, _ in Drop.take(items, into: cluster, sub: nil, library: library) } isTargeted: { dropping = $0 }
+        .dropDestination(for: String.self) { items, _ in Drop.take(items, into: cluster, at: index, sub: nil, library: library) } isTargeted: { dropping = $0 }
         .confirmationDialog("Delete the cluster “\(cluster.name)”?", isPresented: $deleting) {
             Button("Delete cluster", role: .destructive) { library.delete(cluster: cluster.id) }
         } message: { Text("Its chats stay in Messages.") }
@@ -213,7 +213,8 @@ struct ClusterColumn: View {
             } else {
                 Text(cluster.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     .onTapGesture(count: 2) { model.renaming = cluster.id }
-                    .help("Double-click to rename")
+                    .help("Double-click to rename; drag to move it")
+                    .draggable(Drop.cluster + cluster.id) { DragChip(name: cluster.name, symbol: "rectangle.split.3x1") }
             }
             Spacer(minLength: 4)
             let unread = chats.reduce(0) { $0 + $1.unread }
@@ -275,6 +276,8 @@ struct SubclusterSection: View {
                 } else {
                     Text(sub.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
                         .onTapGesture(count: 2) { model.renaming = sub.id }
+                        .help("Double-click to rename; drag to move it")
+                        .draggable(Drop.sub + cluster.id + "|" + sub.id) { DragChip(name: sub.name, symbol: "folder") }
                 }
                 Spacer(minLength: 4)
                 let unread = chats.reduce(0) { $0 + $1.unread }
@@ -304,7 +307,9 @@ struct SubclusterSection: View {
         }
         .padding(.top, 6)
         .background(RoundedRectangle(cornerRadius: 8).fill(dropping ? Color.accentColor.opacity(0.12) : .clear))
-        .dropDestination(for: String.self) { items, _ in Drop.take(items, into: cluster, sub: sub.id, library: library) } isTargeted: { dropping = $0 }
+        .dropDestination(for: String.self) { items, _ in
+            Drop.take(items, into: cluster, at: library.store.clusters.firstIndex { $0.id == cluster.id } ?? 0, sub: sub.id, library: library)
+        } isTargeted: { dropping = $0 }
         .onAppear { if model.renaming == sub.id { start() } }
         .onChange(of: model.renaming) { _, now in if now == sub.id { start() } }
     }
@@ -321,12 +326,31 @@ struct SubclusterSection: View {
     }
 }
 
-/// A chat dropped on a cluster or a sub-cluster: only one dragged off a cluster ("cluster|chat"), and not
-/// onto where it already is.
+/// What's dropped on a cluster's column or a sub-cluster: a chat dragged off a cluster ("cluster|chat"),
+/// moved there; a cluster (`Drop.cluster`), put in that column's place; a sub-cluster (`Drop.sub`), put
+/// in that sub-cluster's place (or at the end of the cluster dropped on). Nothing's moved onto where it is.
 enum Drop {
-    @MainActor static func take(_ items: [String], into cluster: Cluster, sub: String?, library: Library) -> Bool {
+    static let cluster = "@cluster|"
+    static let sub = "@sub|"
+
+    @MainActor static func take(_ items: [String], into cluster: Cluster, at index: Int, sub: String?, library: Library) -> Bool {
         var moved = false
         for item in items {
+            if item.hasPrefix(Self.cluster) {
+                let id = String(item.dropFirst(Self.cluster.count))
+                guard id != cluster.id, library.store.clusters.contains(where: { $0.id == id }) else { continue }
+                library.move(cluster: id, to: index)
+                moved = true
+                continue
+            }
+            if item.hasPrefix(Self.sub) {
+                let parts = item.dropFirst(Self.sub.count).split(separator: "|").map(String.init)
+                guard parts.count == 2, parts[1] != sub, library.store.clusters.contains(where: { $0.id == parts[0] && $0.subclusters.contains { $0.id == parts[1] } })
+                else { continue }
+                library.move(sub: parts[1], from: parts[0], to: cluster.id, at: sub.flatMap { s in cluster.subclusters.firstIndex { $0.id == s } })
+                moved = true
+                continue
+            }
             let parts = item.split(separator: "|").map(String.init)
             guard parts.count == 2, let source = library.store.clusters.first(where: { $0.id == parts[0] }), source.allChats.contains(parts[1]) else { continue }
             if source.id == cluster.id, cluster.chats(in: sub).contains(parts[1]) { continue }
@@ -334,6 +358,20 @@ enum Drop {
             moved = true
         }
         return moved
+    }
+}
+
+/// What's seen under the pointer while a cluster or sub-cluster is dragged.
+struct DragChip: View {
+    let name: String
+    let symbol: String
+
+    var body: some View {
+        Label(name, systemImage: symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Capsule().fill(Theme.column))
+            .overlay(Capsule().strokeBorder(Theme.line))
     }
 }
 

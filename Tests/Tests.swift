@@ -507,7 +507,16 @@ enum Tests {
         library.move(sub: second, in: family, to: 5)
         check(library.store.clusters[0].subclusters.map(\.name) == ["Close family", "Cousins"], "and back, past the end")
         check(Snapshot.read(snapshotURL)?.clusters.first?.subclusters?.map(\.name) == ["Close family", "Cousins"], "in that order for Oyl too")
+        // Dragged to another cluster, with its chats (which leave wherever else they were there).
+        library.add(chat: alex.id, to: school)
+        library.add(chat: alex.id, to: family, sub: second)
+        library.move(sub: second, from: family, to: school, at: 0)
+        check(library.store.clusters[0].subclusters.map(\.name) == ["Close family"] && library.store.clusters[1].subclusters.map(\.name) == ["Cousins"]
+              && library.store.clusters[1].subclusters[0].chats == [alex.id] && !library.store.clusters[1].chats.contains(alex.id),
+              "a sub-cluster moved to another cluster, its chats with it, once")
+        library.move(sub: second, from: school, to: family, at: nil)
         library.delete(sub: second, in: family)
+        library.remove(chat: alex.id, from: school)
         library.rename(sub: group, in: family, to: "Parents")
         library.move(chat: alex.id, from: family, to: family)
         fam = library.store.clusters[0]

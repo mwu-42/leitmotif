@@ -274,11 +274,18 @@ final class Library: ObservableObject, WebBackend {
     }
 
     /// Moves a sub-cluster to `index` among its cluster's sub-clusters.
-    func move(sub id: String, in cluster: String, to index: Int) {
+    func move(sub id: String, in cluster: String, to index: Int) { move(sub: id, from: cluster, to: cluster, at: index) }
+
+    /// Moves a sub-cluster (with its chats) to `index` among another cluster's sub-clusters (the end, if
+    /// nil), in one change; its chats leave wherever else they were in that cluster.
+    func move(sub id: String, from source: String, to target: String, at index: Int?) {
         change { store in
-            guard let i = store.clusters.firstIndex(where: { $0.id == cluster }), let from = store.clusters[i].subclusters.firstIndex(where: { $0.id == id }) else { return }
-            let sub = store.clusters[i].subclusters.remove(at: from)
-            store.clusters[i].subclusters.insert(sub, at: max(0, min(index, store.clusters[i].subclusters.count)))
+            guard let s = store.clusters.firstIndex(where: { $0.id == source }), let t = store.clusters.firstIndex(where: { $0.id == target }),
+                  let from = store.clusters[s].subclusters.firstIndex(where: { $0.id == id }) else { return }
+            let sub = store.clusters[s].subclusters.remove(at: from)
+            if s != t { for chat in sub.chats { Self.take(chat, from: &store.clusters[t]) } }
+            let at = index.map { max(0, min($0, store.clusters[t].subclusters.count)) } ?? store.clusters[t].subclusters.count
+            store.clusters[t].subclusters.insert(sub, at: at)
         }
     }
 
