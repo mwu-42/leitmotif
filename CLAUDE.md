@@ -58,7 +58,8 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
     byte for byte), `Attachments.swift` (kinds, safe names, small photos).
 - `Sources/App`: `Main.swift` (the app, or a subcommand), `App.swift`, the window (`Views.swift`), the reply
   sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`), Messages' list scrolled to a chat
-  (`MessagesSidebar.swift`, through Accessibility), `Osascript.swift` (the real runner), `Picture.swift`
+  (`MessagesSidebar.swift`, through Accessibility), the clusters' window docked over that list
+  (`SidebarDock.swift`), `Osascript.swift` (the real runner), `Picture.swift`
   (offscreen pictures).
 - `Sources/CLI`: `leitmotif clusters [--json]`.
 - `Sources/PC` and `Sources/App/PC`: the PC page (its server, routes, page, attachments for the browser, the
