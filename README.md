@@ -53,5 +53,5 @@ switches off in Privacy & Security. Files it sent are in `~/Library/Messages/Att
 
 Messages, names and numbers stay on the person's own devices; logs hold only ids and counts.
 
-Credits: the sending AppleScript is adapted from bluebubbles-server (Apache-2.0, `third_party/`); the web
-server from Oyl.
+Licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`). The sending AppleScript is adapted from
+bluebubbles-server (Apache-2.0, `third_party/`); the web server from Oyl.

@@ -1,0 +1,9 @@
+leitmotif
+Copyright 2026 mwu-42
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software adapted from bluebubbles-server
+(https://github.com/BlueBubblesApp/bluebubbles-server), licensed under the Apache License,
+Version 2.0: the AppleScript for sending in Sources/Core/Sender.swift. Its license is in
+third_party/bluebubbles-server-LICENSE, and Sources/Core/Sender.swift says what was changed.
