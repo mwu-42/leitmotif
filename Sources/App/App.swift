@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The window put away, and Messages brought forward, with the notch on it.
     func backToNotch() {
         window?.orderOut(nil)
+        SidebarDock.shared.undock(restore: true)
         if let messages = NSRunningApplication.runningApplications(withBundleIdentifier: PanelController.messages).first {
             messages.activate()
         } else {
@@ -89,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "leitmotif"
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
-            window.minSize = NSSize(width: 420, height: 320)
+            window.minSize = NSSize(width: 240, height: 320)
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: RootView(model: model, library: library))
             window.setFrameAutosaveName("clusters")
@@ -97,9 +98,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.delegate = self
             self.window = window
         }
+        // Over Messages' own list of chats, when Messages is open (and that's wanted).
+        if let window { SidebarDock.shared.open(window, enabled: library.dock) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        panel.update()
     }
+
+    func windowDidMove(_ notification: Notification) { SidebarDock.shared.moved() }
+    func windowDidResize(_ notification: Notification) { SidebarDock.shared.resized() }
 }
 
 /// What the window shows beside the library: permissions, sheets.

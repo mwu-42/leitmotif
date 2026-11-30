@@ -76,6 +76,27 @@ enum MessagesSidebar {
         return sawSelection ? .wouldntScroll : .noSelection
     }
 
+    /// How far Messages' list of chats reaches across its window (from the window's left edge), if Accessibility
+    /// is allowed and the list can be found. Slow: off the main thread.
+    static func listWidth(_ pid: pid_t) -> CGFloat? {
+        guard allowed else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        guard let window = element(app, kAXFocusedWindowAttribute) ?? elements(app, kAXWindowsAttribute).first,
+              let left = position(of: window)?.x else { return nil }
+        let lists = find(in: window, depth: 12, stoppingAtMatches: true) { [kAXTableRole, kAXOutlineRole, kAXListRole, "AXCollection"].contains(role(of: $0)) }
+        guard let list = lists.min(by: { (position(of: $0)?.x ?? .infinity) < (position(of: $1)?.x ?? .infinity) }),
+              let x = position(of: list)?.x, let size = size(of: list) else { return nil }
+        let reach = x + size.width - left
+        return reach > 120 ? reach : nil
+    }
+
+    private static func size(of element: AXUIElement) -> CGSize? {
+        guard let value = value(of: element, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var size = CGSize.zero
+        return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size : nil
+    }
+
     private static func value(of element: AXUIElement, _ attribute: String) -> AnyObject? {
         var value: AnyObject?
         return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil

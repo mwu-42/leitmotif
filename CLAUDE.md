@@ -19,7 +19,7 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 # the window, drawn offscreen from a made-up world (no Dock icon, no window, no Contacts, no sending):
 ./test.sh && export LEITMOTIF_HOME=/tmp/lm LEITMOTIF_CHATDB=/tmp/lm/chat.db
 build/test/leitmotif-tests --demo          # a synthetic chat.db and three clusters in /tmp/lm
-leitmotif __snapshot /tmp/b.png [clusters|settings|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread] [dark] [contacts] [swiped]
+leitmotif __snapshot /tmp/b.png [clusters|settings|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread] [dark] [contacts] [swiped] [narrow]
 leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real server on 127.0.0.1, a web view paired through the real route
 ```
 

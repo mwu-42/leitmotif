@@ -43,6 +43,8 @@ switches off in Privacy & Security. Files it sent are in `~/Library/Messages/Att
 
 - **Clusters** of chats with sub-clusters, each chat marked when it has new messages; a click opens it in
   Messages, and Reply here answers from leitmotif (text and files).
+- **Over Messages' list:** the clusters' window opens over Messages' own list of chats, as its sidebar, and
+  follows Messages' window; closing it shows Messages' list again (a setting turns this off).
 - **The notch** on Messages' window opens into the clusters as piles of faces (group photos from Messages,
   or chosen in leitmotif). It never covers Messages.
 - **The PC page** shows the same clusters, reads chats with their photos and videos, and sends.

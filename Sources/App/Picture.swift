@@ -12,7 +12,7 @@ enum Picture {
             FileHandle.standardError.write(Data("leitmotif: __snapshot needs a scratch LEITMOTIF_HOME and LEITMOTIF_CHATDB, and a file\n".utf8))
             return 2
         }
-        let mode = arguments.dropFirst().first { !["dark", "contacts", "swiped"].contains($0) } ?? "clusters"
+        let mode = arguments.dropFirst().first { !["dark", "contacts", "swiped", "narrow"].contains($0) } ?? "clusters"
         return MainActor.assumeIsolated {
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
@@ -69,6 +69,8 @@ enum Picture {
                     Swipes.shared.open = first.id + "|" + chat
                 }
                 root = AnyView(RootView(model: model, library: library))
+                // "narrow": as wide as Messages' list, where it opens over Messages.
+                if arguments.contains("narrow") { size = NSSize(width: SidebarDock.usual, height: 640) }
             }
             let view = NSHostingView(rootView: root.frame(width: size.width, height: size.height).background(Theme.window))
             view.frame = NSRect(origin: .zero, size: size)

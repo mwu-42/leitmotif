@@ -33,7 +33,7 @@ struct RootView: View {
                 ClustersView(model: model, library: library)
             }
         }
-        .frame(minWidth: 420, minHeight: 320)
+        .frame(minWidth: 240, minHeight: 320)
         .background(Theme.window)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
@@ -61,10 +61,13 @@ struct TopBar: View {
             Text("leitmotif").font(.system(size: 13, weight: .semibold))
             let unread = library.unreadOnClusters
             if unread > 0, library.readable { Text("\(unread) new").font(.system(size: 12)).foregroundStyle(.secondary) }
-            Spacer()
-            Button {
-                model.renaming = library.addCluster(named: "")
-            } label: { Label("New cluster", systemImage: "plus") }
+            Spacer(minLength: 4)
+            // Its words when there's room; just its mark at a sidebar's width.
+            ViewThatFits(in: .horizontal) {
+                Button { model.renaming = library.addCluster(named: "") } label: { Label("New cluster", systemImage: "plus") }
+                Button { model.renaming = library.addCluster(named: "") } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New cluster")
+            }
             .help("Make a cluster: a group of chats, named as you like")
             Button { model.sheet = .settings } label: { Image(systemName: "gearshape") }
                 .help("Settings: Messages, Contacts, your PC")
@@ -136,15 +139,31 @@ struct ClustersView: View {
     @ObservedObject var library: Library
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(Array(library.store.clusters.enumerated()), id: \.element.id) { index, cluster in
-                    ClusterColumn(model: model, library: library, cluster: cluster, index: index)
+        // Side by side when there's room for two; stacked, as Messages' own list is, when it's as narrow as
+        // its sidebar (where it opens over Messages).
+        GeometryReader { space in
+            if space.size.width < 2 * ClusterColumn.width + 48 {
+                ScrollView(.vertical) {
+                    VStack(spacing: 10) {
+                        ForEach(Array(library.store.clusters.enumerated()), id: \.element.id) { index, cluster in
+                            ClusterColumn(model: model, library: library, cluster: cluster, index: index, stacked: true)
+                        }
+                    }
+                    .padding([.horizontal, .bottom], 10)
+                    .padding(.top, 4)
+                }
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(Array(library.store.clusters.enumerated()), id: \.element.id) { index, cluster in
+                            ClusterColumn(model: model, library: library, cluster: cluster, index: index)
+                        }
+                    }
+                    .padding([.horizontal, .bottom], 16)
+                    .padding(.top, 4)
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
             }
-            .padding([.horizontal, .bottom], 16)
-            .padding(.top, 4)
-            .frame(maxHeight: .infinity, alignment: .top)
         }
     }
 }
@@ -154,18 +173,36 @@ struct ClusterColumn: View {
     @ObservedObject var library: Library
     let cluster: Cluster
     let index: Int
+    /// One under another (a narrow window): as wide as the window, as tall as its chats.
+    var stacked = false
     @Local private var draft = ""
     @Local private var deleting = false
     @Local private var dropping = false
     @FocusState private var naming: Bool
 
+    static let width: CGFloat = 264
+
     var body: some View {
-        let own = library.chats(on: cluster, sub: nil)
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider().opacity(0.5)
-            ScrollView(.vertical) {
-                VStack(spacing: 1) {
+            if stacked { list } else { ScrollView(.vertical) { list } }
+        }
+        .frame(width: stacked ? nil : Self.width)
+        .frame(maxWidth: stacked ? .infinity : nil, maxHeight: stacked ? nil : .infinity, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.column))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(dropping ? Color.accentColor : Theme.line, lineWidth: dropping ? 2 : 1))
+        .dropDestination(for: String.self) { items, _ in Drop.take(items, into: cluster, at: index, sub: nil, library: library) } isTargeted: { dropping = $0 }
+        .confirmationDialog("Delete the cluster “\(cluster.name)”?", isPresented: $deleting) {
+            Button("Delete cluster", role: .destructive) { library.delete(cluster: cluster.id) }
+        } message: { Text("Its chats stay in Messages.") }
+        .onAppear { if model.renaming == cluster.id { startRenaming() } }
+        .onChange(of: model.renaming) { _, now in if now == cluster.id { startRenaming() } }
+    }
+
+    private var list: some View {
+        let own = library.chats(on: cluster, sub: nil)
+        return VStack(spacing: 1) {
                     ForEach(own) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster, sub: nil) }
                     ForEach(cluster.subclusters) { sub in SubclusterSection(model: model, library: library, cluster: cluster, sub: sub, column: $dropping) }
                     if own.isEmpty, cluster.subclusters.isEmpty {
@@ -182,20 +219,8 @@ struct ClusterColumn: View {
                     .buttonStyle(.borderless)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
-                }
-                .padding(4)
-            }
         }
-        .frame(width: 264)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.column))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(dropping ? Color.accentColor : Theme.line, lineWidth: dropping ? 2 : 1))
-        .dropDestination(for: String.self) { items, _ in Drop.take(items, into: cluster, at: index, sub: nil, library: library) } isTargeted: { dropping = $0 }
-        .confirmationDialog("Delete the cluster “\(cluster.name)”?", isPresented: $deleting) {
-            Button("Delete cluster", role: .destructive) { library.delete(cluster: cluster.id) }
-        } message: { Text("Its chats stay in Messages.") }
-        .onAppear { if model.renaming == cluster.id { startRenaming() } }
-        .onChange(of: model.renaming) { _, now in if now == cluster.id { startRenaming() } }
+        .padding(4)
     }
 
     private var header: some View {
@@ -719,6 +744,9 @@ struct SettingsView: View {
                 }))
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
+                Toggle("Open the clusters over Messages' list of chats", isOn: Binding(get: { library.dock }, set: { library.dock = $0 }))
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
                 Toggle("Scroll Messages' list of chats to the one leitmotif opens", isOn: Binding(get: { library.reveal }, set: { library.reveal = $0 }))
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12))

@@ -52,7 +52,8 @@ final class PanelController {
     /// pointer may come to the notch), and still otherwise.
     func update() {
         let front = NSWorkspace.shared.frontmostApplication
-        guard library.panel, front?.bundleIdentifier == Self.messages, let pid = front?.processIdentifier else {
+        // Not while the clusters' own window is over Messages' list: it's there already.
+        guard library.panel, !SidebarDock.shared.docked, front?.bundleIdentifier == Self.messages, let pid = front?.processIdentifier else {
             following?.invalidate()
             following = nil
             hide()
