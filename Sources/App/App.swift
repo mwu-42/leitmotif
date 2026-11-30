@@ -122,7 +122,8 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 let now = CNContactStore.authorizationStatus(for: .contacts)
                 if now != self.contacts { self.contacts = now; self.loadNames() }
-                if !self.library.readable { self.library.refresh(force: true) }
+                // Not before the first read (it waits for names).
+                if self.library.state != .unknown, !self.library.readable { self.library.refresh(force: true) }
             }
         })
     }

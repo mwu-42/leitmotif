@@ -140,7 +140,7 @@ enum Sender {
     static func send(_ plans: [SendPlan], with runner: ScriptRunner) async -> SendError? {
         guard !plans.isEmpty else { return SendError("leitmotif doesn't know how to reach this chat", kind: .notFound) }
         // A NUL can't be passed to a program (and means nothing in a message).
-        let plans = plans.map { SendPlan(script: $0.script, arguments: $0.arguments.map { $0.replacingOccurrences(of: "\0", with: "") }) }
+        let plans = plans.map { SendPlan(script: $0.script, arguments: $0.arguments.map(withoutNUL)) }
         var last = SendError("not sent")
         for plan in plans {
             do {
@@ -166,6 +166,9 @@ enum Sender {
         try data.write(to: file)
         return file
     }
+
+    /// Every NUL taken out, however it's combined (a plain search can miss one followed by an accent).
+    static func withoutNUL(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != "\u{0}" })) }
 
     /// The folder for files to send: in Messages' own attachments folder.
     static var outgoing: URL { Paths.messages.appendingPathComponent("Attachments/leitmotif", isDirectory: true) }

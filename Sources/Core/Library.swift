@@ -69,8 +69,12 @@ final class Library: ObservableObject, WebBackend {
     /// can't be read for want of permission, it's tried each time (a failed open costs nothing); when it
     /// read wrongly, only once it's changed.
     func refresh(force: Bool = false) {
+        // A snapshot that couldn't be written is tried again each time.
+        if written == nil { writeSnapshot() }
         let now = MessagesReader.signature(of: reader.url)
-        guard force || now == nil || now != signature || state == .unknown || state == .notPermitted else { return }
+        // The whole read every ten minutes happens on time, whether or not Messages has changed.
+        let wholeDue = state == .readable && Date().timeIntervalSince(wholeRead) >= 600
+        guard force || wholeDue || now == nil || now != signature || state == .unknown || state == .notPermitted else { return }
         if reading {
             readAgain = true
             readAgainForced = readAgainForced || force
@@ -111,11 +115,14 @@ final class Library: ObservableObject, WebBackend {
                 chats = found
                 byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             }
+        case .failure(.busy):
+            // Messages busy for a moment: as it was, and read again next time.
+            break
         case let .failure(error):
             // Kept as last read, so a moment's trouble doesn't empty the boards.
             let next: ReadState
             switch error {
-            case .notPermitted: next = .notPermitted
+            case .notPermitted, .busy: next = .notPermitted
             case let .unexpected(why):
                 next = .unexpected(why)
                 self.signature = signature
@@ -264,7 +271,7 @@ final class Library: ObservableObject, WebBackend {
     // MARK: Sending
 
     func send(text: String, to chat: Chat) async -> SendError? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = Sender.withoutNUL(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return SendError("Nothing to send") }
         let error = await Sender.send(Sender.plans(text: text, to: chat), with: runner)
         Self.log.notice("Sent a message to \(chat.id, privacy: .public): \(error == nil ? "ok" : "failed", privacy: .public)")

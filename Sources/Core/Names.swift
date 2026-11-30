@@ -31,12 +31,11 @@ struct Names: Sendable, Equatable {
             return
         }
         guard !key.value.isEmpty else { return }
-        byDigits[key.value] = byDigits[key.value] ?? name
-        let international = handle.trimmingCharacters(in: .whitespaces).hasPrefix("+")
-        let northAmerican = key.value.count == 11 && key.value.hasPrefix("1") ? String(key.value.dropFirst()) : nil
-        if let national = international ? northAmerican : Self.withoutTrunk(key.value) {
-            byNational[national] = byNational[national] ?? name
-        }
+        let (international, digits) = Self.international(handle, key.value)
+        byDigits[digits] = byDigits[digits] ?? name
+        // Under the number within its country too, so a handle written without its country code finds it.
+        let nationals = international ? Self.withoutCountry(digits) : [Self.withoutTrunk(digits)].compactMap { $0 }
+        for national in nationals { byNational[national] = byNational[national] ?? name }
     }
 
     var isEmpty: Bool { byAddress.isEmpty && byDigits.isEmpty }
@@ -45,21 +44,36 @@ struct Names: Sendable, Equatable {
     func name(of handle: String) -> String? {
         let key = Self.key(handle)
         guard key.isPhone else { return byAddress[key.value] }
-        let digits = key.value
-        guard !digits.isEmpty else { return nil }
+        guard !key.value.isEmpty else { return nil }
+        let (international, digits) = Self.international(handle, key.value)
         if let exact = byDigits[digits] { return exact }
         var candidates: [String] = []
-        if handle.trimmingCharacters(in: .whitespaces).hasPrefix("+") {
-            // The country code's digits come off: "1" (and exactly ten left) for North America, else two or three.
-            if digits.count == 11, digits.hasPrefix("1") { candidates.append(String(digits.dropFirst())) } else if !digits.hasPrefix("1") {
-                candidates += [2, 3].filter { digits.count - $0 >= 7 }.map { String(digits.dropFirst($0)) }
-            }
+        if international {
+            candidates = Self.withoutCountry(digits)
         } else {
             if let national = Self.withoutTrunk(digits) { candidates.append(national) }
             if let national = Self.northAmerican(digits) { candidates.append(national) }
         }
         for candidate in candidates { if let name = byNational[candidate] ?? byDigits[candidate] { return name } }
         return nil
+    }
+
+    /// Whether a number's written with its country code ("+44…", "0044…", "011 44…"), and its digits from
+    /// the country code on.
+    private static func international(_ handle: String, _ digits: String) -> (Bool, String) {
+        if handle.trimmingCharacters(in: .whitespaces).hasPrefix("+") { return (true, digits) }
+        if digits.hasPrefix("011"), digits.count >= 11 { return (true, String(digits.dropFirst(3))) }
+        if digits.hasPrefix("00"), digits.count >= 10 { return (true, String(digits.dropFirst(2))) }
+        return (false, digits)
+    }
+
+    /// An international number without its country code: "1" (and exactly ten left) for North America,
+    /// "7" for Russia and Kazakhstan, else two or three digits (no shorter than seven left).
+    private static func withoutCountry(_ digits: String) -> [String] {
+        if digits.hasPrefix("1") { return digits.count == 11 ? [String(digits.dropFirst())] : [] }
+        var lengths = [2, 3]
+        if digits.hasPrefix("7") { lengths = [1] }
+        return lengths.filter { digits.count - $0 >= 7 }.map { String(digits.dropFirst($0)) }
     }
 
     /// A North American number's ten digits ("15551234567" or "5551234567"), else nil.

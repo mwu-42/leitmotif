@@ -293,15 +293,18 @@ async function loadMessages(earlier) {
       state.cursor = answer.cursor;
     } else {
       const first = answer.messages[0];
-      if (first && state.messages.some((m) => m.id === first.id)) {
-        const newer = new Set(answer.messages.map((m) => m.id));
-        state.messages = state.messages.filter((m) => !newer.has(m.id) && (m.date < first.date || (m.date === first.date && m.id < first.id))).concat(answer.messages);
+      const at = first ? state.messages.findIndex((m) => m.id === first.id) : -1;
+      if (at >= 0) {
+        // Older ones already loaded are kept, in the order they came.
+        state.messages = state.messages.slice(0, at).concat(answer.messages);
       } else {
         state.messages = answer.messages;
         state.more = answer.more;
         state.cursor = answer.cursor;
       }
       const current = findChat(chat.id);
+      // A new message: anything that didn't load (still downloading then) gets fresh tries.
+      if (current && current.changed !== state.openChanged) for (const node of state.media.values()) node.dataset.tries = "0";
       state.openChanged = current ? current.changed : null;
       // Sent and now in Messages: their stand-ins go (a failed one stays, saying so).
       state.pending = state.pending.filter((p) => !p.done);
@@ -351,24 +354,26 @@ function retryWanted() {
 function attachment(a, mine) {
   const kept = state.media.get(a.id);
   if (kept) {
-    // A photo that wasn't on the Mac yet (still downloading): tried again.
-    const img = kept.querySelector("img");
-    if (img && kept.dataset.broken === "1" && Number(kept.dataset.tries) < 4) {
+    // A photo, video or voice message that wasn't on the Mac yet (still downloading): tried again.
+    const media = kept.querySelector("img, video, audio");
+    if (media && kept.dataset.broken === "1" && Number(kept.dataset.tries) < 4) {
       kept.dataset.broken = "0";
-      img.src = "/api/attachment?id=" + a.id + "&try=" + kept.dataset.tries;
+      media.src = "/api/attachment?id=" + a.id + "&try=" + kept.dataset.tries;
+      if (media.load && media.tagName !== "IMG") media.load();
     }
     return kept;
   }
   const bubble = el("div", "msg" + (mine ? " mine" : ""));
   const src = "/api/attachment?id=" + a.id;
+  bubble.dataset.tries = "0";
+  const broken = () => { bubble.dataset.broken = "1"; bubble.dataset.tries = String(Number(bubble.dataset.tries) + 1); };
   if (a.kind === "image") {
     const img = el("img");
     img.src = src;
     img.alt = a.name;
     img.loading = "lazy";
-    bubble.dataset.tries = "0";
     img.addEventListener("load", () => { if (state.stick) $("messages").scrollTop = $("messages").scrollHeight; });
-    img.addEventListener("error", () => { bubble.dataset.broken = "1"; bubble.dataset.tries = String(Number(bubble.dataset.tries) + 1); });
+    img.addEventListener("error", broken);
     const link = el("a");
     link.href = src;
     link.target = "_blank";
@@ -380,11 +385,13 @@ function attachment(a, mine) {
     video.src = src;
     video.controls = true;
     video.preload = "metadata";
+    video.addEventListener("error", broken);
     bubble.append(video);
   } else if (a.kind === "audio") {
     const audio = el("audio");
     audio.src = src;
     audio.controls = true;
+    audio.addEventListener("error", broken);
     bubble.append(audio);
   } else {
     const link = el("a", "", "📎 " + a.name);
@@ -419,7 +426,7 @@ $("send").addEventListener("submit", async (e) => {
   state.files = [];
   $("file").value = "";
   $("files").style.display = "none";
-  const jobs = files.map((f) => ({ label: "📎 " + f.name, run: () => api("/api/send-file?chat=" + encodeURIComponent(chat.id) + "&name=" + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f }) }));
+  const jobs = files.map((f) => ({ label: "📎 " + f.name, file: true, run: () => api("/api/send-file?chat=" + encodeURIComponent(chat.id) + "&name=" + encodeURIComponent(f.name), { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: f }) }));
   if (body) jobs.push({ label: body, run: () => api("/api/send?chat=" + encodeURIComponent(chat.id), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: body }) }) });
   for (const job of jobs) {
     const pending = { label: job.label, failed: null, done: false, chat: chat.id };
@@ -432,8 +439,18 @@ $("send").addEventListener("submit", async (e) => {
       else pending.failed = ((await response.json().catch(() => ({}))).error) || "error " + response.status;
     } catch (error) { pending.failed = error.message === "unpaired" ? "this browser isn't paired" : "the Mac didn't answer, so it may have gone: look before trying again"; }
     renderMessages();
-    // One that failed stops the rest, so nothing goes out of order.
-    if (pending.failed) break;
+    // One that failed stops the rest, so nothing goes out of order; they say so, and the text's put back.
+    if (pending.failed) {
+      for (const rest of jobs.slice(jobs.indexOf(job) + 1)) {
+        state.pending.push({ label: rest.label, failed: "not sent, as the one before it didn't go", done: false, chat: chat.id });
+        if (!rest.file) {
+          state.drafts[chat.id] = body;
+          if (state.open === chat && !text.value) text.value = body;
+        }
+      }
+      renderMessages();
+      break;
+    }
   }
   setTimeout(poll, 800);
 });

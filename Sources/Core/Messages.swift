@@ -8,6 +8,8 @@ enum ReadError: Error, Equatable {
     /// Read, but not as leitmotif expects (a column it doesn't know, say): SQLite's own words, which
     /// name tables and columns, never anything in them.
     case unexpected(String)
+    /// Busy or locked for a moment (Messages writing): tried again next time.
+    case busy
 }
 
 /// One open, read-only connection to a Messages database. Every statement is finalized as soon as it's
@@ -68,6 +70,7 @@ final class Database {
     private func failure() -> ReadError {
         switch sqlite3_errcode(db) & 0xFF {
         case SQLITE_CANTOPEN, SQLITE_PERM, SQLITE_AUTH, SQLITE_NOTADB: return .notPermitted
+        case SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR: return .busy
         default: return .unexpected(String(cString: sqlite3_errmsg(db)))
         }
     }
@@ -147,9 +150,11 @@ struct MessagesReader: Sendable {
             guard let handle = row.text(1) else { return }
             rows[row.int(0)]?.handles.append(handle)
         }
-        var newest = since ?? Newest()
         var top: Int64 = 0
         try db.rows("SELECT IFNULL(MAX(ROWID), 0) FROM message") { top = $0.int(0) }
+        // A database made again (its rows starting over) is read whole: the old one's rows mean nothing.
+        let since = since.flatMap { top >= $0.row ? $0 : nil }
+        var newest = since ?? Newest()
         // Walked from the messages since (by their rows, which are in order), each looked up in its chat.
         let from = since.map { max(0, $0.row - 50) } ?? 0
         try db.rows("""

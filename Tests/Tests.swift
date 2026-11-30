@@ -113,6 +113,11 @@ enum Tests {
         check(abroad.name(of: "+13125551234") == nil && abroad.name(of: "+14125551234") == nil, "an unrelated number doesn't borrow a name")
         check(abroad.name(of: "+6525551234") == "Lee Local", "a number saved without its country code, matched with it")
         check(abroad.name(of: "+442079460018") == "Ula UK", "a number saved with its trunk 0")
+        let prefixed = Names([(name: "Oona", handles: ["0044 7700 900123"]), (name: "Ola", handles: ["011 49 151 23456789"]),
+                              (name: "Rus", handles: ["916 123-45-67"]), (name: "Chen", handles: ["+86 138 0013 8000"])])
+        check(prefixed.name(of: "+447700900123") == "Oona" && prefixed.name(of: "+4915123456789") == "Ola", "numbers saved with 00 or 011")
+        check(prefixed.name(of: "+79161234567") == "Rus", "a +7 number saved without it")
+        check(prefixed.name(of: "13800138000") == "Chen", "a handle without its country code, for a contact saved with it")
         check(Names.pretty("+447700900123") == "+447700900123", "a number from elsewhere as it is")
         var group = Chat(id: "c", guids: [], rowids: [], identifier: "chat1", isGroup: true, displayName: nil,
                          handles: ["+15550001111", "+15550003333", "5550004444"])
@@ -248,6 +253,11 @@ enum Tests {
         let echoed = try? Spawn.run("/usr/bin/printf", ["%s", words], wait: 5)
         check(echoed.map { Array($0.output.unicodeScalars) == Array(words.unicodeScalars) } == true, "text reaches a program unchanged (composed)")
         check((try? Spawn.run("/bin/sleep", ["5"], wait: 0.3))?.timedOut == true, "a program that takes too long is stopped")
+        // Off the main thread too (Swift's own threads block SIGTERM, which the child mustn't inherit).
+        let started = Date()
+        let offMain = await Task.detached { try? Spawn.run("/bin/sleep", ["5"], wait: 0.3) }.value
+        check(offMain?.timedOut == true && Date().timeIntervalSince(started) < 3, "and stopped when started off the main thread")
+        check(!Sender.withoutNUL("a\u{0}\u{301}b\u{0}\u{FE0F}c").unicodeScalars.contains("\u{0}"), "every NUL taken out, accent after it or not")
         let folder = scratch.appendingPathComponent("outgoing", isDirectory: true)
         let staged = try? Sender.stage(Data("x".utf8), named: "../../evil/.hidden name.txt", in: folder)
         check(staged?.lastPathComponent == "hidden name.txt", "a staged file's name made safe")
@@ -365,6 +375,14 @@ enum Tests {
         let again = try? reader.chats(names: people, since: nil)
         check(bit != nil && bit?.chats == again?.chats && bit?.newest == again?.newest, "a read of what's new matches a whole one")
         check(bit?.chats.first?.name == "Study group" && bit?.chats.first?.unread == 2, "and has the new message")
+        // Messages' database made again (its rows start over): read whole, not with the old one's rows.
+        let remade = Synthetic(at: scratch.appendingPathComponent("remade.db"))
+        let person = remade.handle("+15550001111")
+        let only = remade.chat("any;-;+15550001111", identifier: "+15550001111", handles: [person])
+        remade.message(in: only, from: person, "a month ago", ago: 86_400 * 30)
+        let fresh = MessagesReader(url: remade.url, salt: "salt")
+        check((try? fresh.chats(names: people, since: again?.newest))?.chats == (try? fresh.chats(names: people, since: nil))?.chats,
+              "a database made again is read whole")
     }
 
     // MARK: The library: boards, snapshot, changes

@@ -110,9 +110,8 @@ struct ChatView: View {
         let mine = generation
         guard let page = await library.messages(of: chat, before: nil), mine == generation else { return }
         if let first = page.messages.first, messages.contains(where: { $0.id == first.id }) {
-            // Older ones already loaded are kept, and the paging cursor with them.
-            let newer = Set(page.messages.map(\.id))
-            messages = messages.filter { !newer.contains($0.id) && ($0.date, $0.id) < (first.date, first.id) } + page.messages
+            // Older ones already loaded are kept (in the order they came), and the paging cursor with them.
+            messages = Array(messages.prefix { $0.id != first.id }) + page.messages
         } else {
             messages = page.messages
             more = page.more
