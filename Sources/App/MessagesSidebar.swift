@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 
 /// Messages' list of conversations (its sidebar), scrolled to the chat leitmotif just opened there, so it can
 /// be seen where it is. Messages has no way to ask for that, so it's done through Accessibility (the owner
@@ -14,32 +15,65 @@ enum MessagesSidebar {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
     }
 
+    /// How the last try went, in words (never a name): for Settings, and leitmotif's log.
+    enum Outcome: String, Sendable {
+        case notAllowed = "leitmotif isn't allowed to use Accessibility yet"
+        case noMessages = "Messages wasn't running"
+        case noWindow = "Messages had no window open"
+        case noList = "couldn't find Messages' list of chats"
+        case noSelection = "couldn't find the opened chat in Messages' list"
+        case wouldntScroll = "Messages' list wouldn't scroll to it"
+        case scrolled = "scrolled Messages' list to it"
+    }
+
+    @MainActor static var last: Outcome?
+    private static let log = Logger(subsystem: "local.leitmotif", category: "sidebar")
+
     /// Scrolls Messages' list to its selected conversation, trying for a couple of seconds while Messages
     /// opens the chat and selects it. Off the main thread (another app's Accessibility can be slow).
-    static func reveal() {
-        guard allowed, let messages = NSRunningApplication.runningApplications(withBundleIdentifier: PanelController.messages).first else { return }
+    @MainActor static func reveal() {
+        guard allowed else { return report(.notAllowed) }
+        guard let messages = NSRunningApplication.runningApplications(withBundleIdentifier: PanelController.messages).first else { return report(.noMessages) }
         let pid = messages.processIdentifier
         DispatchQueue.global(qos: .userInitiated).async {
+            var outcome = Outcome.noWindow
             for wait in [0.5, 0.6, 0.9] {
                 Thread.sleep(forTimeInterval: wait)
-                if scrollToSelected(pid) { return }
+                outcome = scrollToSelected(pid)
+                if outcome == .scrolled { break }
             }
+            let done = outcome
+            DispatchQueue.main.async { MainActor.assumeIsolated { report(done) } }
         }
     }
 
-    /// The selected row in the window's lists (the sidebar is the leftmost), scrolled into view.
-    private static func scrollToSelected(_ pid: pid_t) -> Bool {
+    @MainActor private static func report(_ outcome: Outcome) {
+        last = outcome
+        log.notice("Scrolling Messages' list: \(outcome.rawValue, privacy: .public)")
+    }
+
+    /// The selected chat in the window's lists (the sidebar is the leftmost), scrolled into view: as the list
+    /// reports it selected, or (a Catalyst list may not) the item within it that says it's selected.
+    private static func scrollToSelected(_ pid: pid_t) -> Outcome {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
-        guard let window = element(app, kAXFocusedWindowAttribute) ?? elements(app, kAXWindowsAttribute).first else { return false }
-        let lists = find(in: window, depth: 9, stoppingAtMatches: true) { [kAXTableRole, kAXOutlineRole, kAXListRole, "AXCollection"].contains(role(of: $0)) }
+        guard let window = element(app, kAXFocusedWindowAttribute) ?? elements(app, kAXWindowsAttribute).first else { return .noWindow }
+        let lists = find(in: window, depth: 12, stoppingAtMatches: true) { [kAXTableRole, kAXOutlineRole, kAXListRole, "AXCollection"].contains(role(of: $0)) }
             .sorted { (position(of: $0)?.x ?? .infinity) < (position(of: $1)?.x ?? .infinity) }
+        guard !lists.isEmpty else { return .noList }
+        var sawSelection = false
         for list in lists {
             let selected = elements(list, kAXSelectedRowsAttribute) + elements(list, kAXSelectedChildrenAttribute)
-            let row = selected.first ?? find(in: list, depth: 3) { value(of: $0, kAXSelectedAttribute) as? Bool == true }.first
-            if let row, AXUIElementPerformAction(row, "AXScrollToVisible" as CFString) == .success { return true }
+                + find(in: list, depth: 4) { value(of: $0, kAXSelectedAttribute) as? Bool == true }
+            for row in selected {
+                sawSelection = true
+                // The row itself, or (if it won't) what's inside it.
+                for target in [row] + elements(row, kAXChildrenAttribute).prefix(2) where AXUIElementPerformAction(target, "AXScrollToVisible" as CFString) == .success {
+                    return .scrolled
+                }
+            }
         }
-        return false
+        return sawSelection ? .wouldntScroll : .noSelection
     }
 
     private static func value(of element: AXUIElement, _ attribute: String) -> AnyObject? {

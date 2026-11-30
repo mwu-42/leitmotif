@@ -726,6 +726,8 @@ struct SettingsView: View {
                     Text("This needs Accessibility: macOS asks whether leitmotif may use it to scroll Messages' list.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Allow…") { MessagesSidebar.ask() }
+                } else if library.reveal, let last = MessagesSidebar.last {
+                    Text("Last time: " + last.rawValue + ".").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
             #if !LEITMOTIF_NO_PC
