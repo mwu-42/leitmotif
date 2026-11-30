@@ -140,7 +140,7 @@ final class PanelController {
         let pointer = NSEvent.mouseLocation
         let reach = popped.frame.insetBy(dx: -6, dy: -4)
         // Near it: out from Messages' edge; mostly to its outside, only a little into Messages' window.
-        let near = NSRect(x: popped.frame.minX - 56, y: popped.frame.minY - 40, width: popped.frame.width + 68, height: popped.frame.height + 80)
+        let near = NSRect(x: popped.frame.minX - 130, y: popped.frame.minY - 90, width: popped.frame.width + 170, height: popped.frame.height + 180)
             .contains(pointer)
         // Out on its bouncy pop; tucked away without overshoot (it would draw narrower than nothing).
         if notch.near != near { withAnimation(near ? NotchView.pop : NotchView.close) { notch.near = near } }
