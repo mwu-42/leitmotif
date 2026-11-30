@@ -112,7 +112,7 @@ button.plain:disabled { opacity: .4; cursor: default; }
     static let script = #"""
 "use strict";
 const $ = (id) => document.getElementById(id);
-const state = { boards: [], open: null, openChanged: null, messages: [], more: false, pending: [], files: [] };
+const state = { boards: [], seen: "", open: null, openChanged: null, messages: [], more: false, pending: [], files: [] };
 const POLL = 3000;
 
 async function api(path, options = {}) {
@@ -198,7 +198,9 @@ async function poll() {
     $("note").style.display = answer.readable ? "none" : "block";
     $("note").textContent = answer.readable ? "" : "leitmotif can't read Messages on the Mac yet: it needs Full Disk Access there.";
     $("status").textContent = "Live";
-    renderBoards();
+    // Drawn again only when something's changed, so a chat that has the keyboard's focus keeps it.
+    const seen = JSON.stringify(state.boards);
+    if (seen !== state.seen) { state.seen = seen; renderBoards(); }
     if (state.open) {
       const chat = findChat(state.open.id);
       if (!chat) closeChat();
@@ -217,6 +219,7 @@ async function openChat(chat) {
   $("chat-name").textContent = chat.name;
   $("chat").classList.add("shown");
   $("messages").replaceChildren();
+  delete $("messages").dataset.chat;
   renderBoards();
   await loadMessages(false);
   $("text").focus();
@@ -248,9 +251,12 @@ async function loadMessages(earlier) {
     }
     if (earlier) state.more = answer.more;
     const height = box.scrollHeight;
+    const first = !box.dataset.chat || box.dataset.chat !== chat.id;
+    box.dataset.chat = chat.id;
     renderMessages();
+    // Kept where it was if the owner has scrolled up to read; to the newest otherwise.
     if (earlier) box.scrollTop = box.scrollHeight - height;
-    else if (atBottom || !earlier) box.scrollTop = box.scrollHeight;
+    else if (first || atBottom) box.scrollTop = box.scrollHeight;
   } catch (error) {}
 }
 
