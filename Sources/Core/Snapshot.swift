@@ -44,7 +44,17 @@ struct Snapshot: Codable, Equatable, Sendable {
         /// Its newest message, and its newest from someone else (ms); absent if none.
         var changed: Int64?
         var incoming: Int64?
+        /// Every chat in it, its sub-clusters' included.
         var chats: [ChatEntry]
+        /// Its sub-clusters, if it has any: each one's name, and which of its chats are in it.
+        var subclusters: [SubEntry]?
+    }
+
+    struct SubEntry: Codable, Equatable, Sendable {
+        var id: String
+        var name: String
+        /// Chat ids (each also in the cluster's `chats`).
+        var chats: [String]
     }
 
     struct ChatEntry: Codable, Equatable, Sendable {
@@ -58,11 +68,14 @@ struct Snapshot: Codable, Equatable, Sendable {
 
     static func make(clusters: [Cluster], chats: [String: Chat], readable: Bool, now: Date) -> Snapshot {
         let entries = clusters.map { cluster -> ClusterEntry in
-            let rows = cluster.chats.compactMap { chats[$0] }.map {
+            let rows = cluster.allChats.compactMap { chats[$0] }.map {
                 ChatEntry(id: $0.id, name: $0.name, unread: $0.unread, changed: $0.changed.map(ms), incoming: $0.incoming.map(ms), group: $0.isGroup)
             }
             return ClusterEntry(id: cluster.id, name: cluster.name, unread: rows.reduce(0) { $0 + $1.unread },
-                              changed: rows.compactMap(\.changed).max(), incoming: rows.compactMap(\.incoming).max(), chats: rows)
+                              changed: rows.compactMap(\.changed).max(), incoming: rows.compactMap(\.incoming).max(), chats: rows,
+                              subclusters: cluster.subclusters.isEmpty ? nil : cluster.subclusters.map {
+                                  SubEntry(id: $0.id, name: $0.name, chats: $0.chats.filter { chats[$0] != nil })
+                              })
         }
         return Snapshot(updated: ms(now), readable: readable, clusters: entries)
     }
@@ -93,14 +106,15 @@ func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).round
 /// Where leitmotif's notch sits on Messages' window (all in AppKit's coordinates): the Mac's notch turned
 /// on its side, slim and long, on the outside of the window's left edge near its top (below its rounded
 /// corner and title bar). It opens into a drawer from the same place, always outside the window: as wide
-/// as the room to its left allows (up to 300 pt). It never covers any of Messages' window: with no room for
+/// as the room to its left allows (up to 200 pt). It never covers any of Messages' window: with no room for
 /// it to the window's left, there's no notch.
 enum Notch {
     /// Folded: its depth out from the window, and its length along the window's edge (its ears included).
     static let tab = CGSize(width: 14, height: 190)
     /// Pointed at: a little bigger, popped out.
     static let popped = CGSize(width: 20, height: 202)
-    static let open = CGSize(width: 300, height: 540)
+    /// Open: two faces across at most.
+    static let open = CGSize(width: 200, height: 540)
     /// The narrowest a drawer may be (one face across).
     static let narrowest: CGFloat = 120
     /// The curves where it meets the window's edge (the notch's "ears").

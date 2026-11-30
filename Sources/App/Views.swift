@@ -37,7 +37,7 @@ struct RootView: View {
         .background(Theme.window)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case let .addChats(cluster): AddChats(model: model, library: library, clusterID: cluster)
+            case let .addChats(cluster, sub): AddChats(model: model, library: library, clusterID: cluster, sub: sub)
             case .settings: SettingsView(model: model, library: library)
             case let .chat(chat): ChatView(model: model, library: library, chatID: chat)
             }
@@ -74,6 +74,19 @@ struct TopBar: View {
         .padding(.leading, 80) // the window's buttons
         .padding(.trailing, 14)
         .frame(height: 38)
+        .overlay(alignment: .leading) {
+            // Where the window's close button was: back to the notch on Messages.
+            Button { model.backToNotch() } label: {
+                Image(systemName: "rectangle.lefthalf.inset.filled.arrow.left")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .padding(.leading, 9)
+            .help("Back to the notch on Messages (⌘W)")
+            .accessibilityLabel("Back to the notch on Messages")
+        }
     }
 }
 
@@ -168,14 +181,19 @@ struct ClusterColumn: View {
             Divider().opacity(0.5)
             ScrollView(.vertical) {
                 VStack(spacing: 1) {
-                    ForEach(chats) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster) }
-                    if chats.isEmpty {
+                    ForEach(library.chats(on: cluster, sub: nil)) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster, sub: nil) }
+                    ForEach(cluster.subclusters) { sub in SubclusterSection(model: model, library: library, cluster: cluster, sub: sub) }
+                    if chats.isEmpty, cluster.subclusters.isEmpty {
                         Text(cluster.chats.isEmpty ? "No chats in this cluster yet." : library.readable ? "Its chats are gone from Messages." : "Its chats show once leitmotif can read Messages.")
                             .font(.system(size: 12)).foregroundStyle(.secondary).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Button { model.sheet = .addChats(cluster: cluster.id) } label: {
-                        Label("Add chats", systemImage: "plus").font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack {
+                        Button { model.sheet = .addChats(cluster: cluster.id, sub: nil) } label: { Label("Add chats", systemImage: "plus") }
+                        Spacer()
+                        Button { model.renaming = library.addSubcluster(named: "", in: cluster.id) } label: { Label("Sub-cluster", systemImage: "folder.badge.plus") }
+                            .help("Make a sub-cluster: a group of chats within this cluster")
                     }
+                    .font(.system(size: 12))
                     .buttonStyle(.borderless)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 8)
@@ -187,18 +205,7 @@ struct ClusterColumn: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 12).fill(Theme.column))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(dropping ? Color.accentColor : Theme.line, lineWidth: dropping ? 2 : 1))
-        .dropDestination(for: String.self) { items, _ in
-            var moved = false
-            for item in items {
-                // Only a chat dragged off one of the clusters ("cluster|chat"), and not onto its own cluster.
-                let parts = item.split(separator: "|").map(String.init)
-                guard parts.count == 2, parts[0] != cluster.id, library.store.clusters.contains(where: { $0.id == parts[0] && $0.chats.contains(parts[1]) })
-                else { continue }
-                library.move(chat: parts[1], from: parts[0], to: cluster.id)
-                moved = true
-            }
-            return moved
-        } isTargeted: { dropping = $0 }
+        .dropDestination(for: String.self) { items, _ in Drop.take(items, into: cluster, sub: nil, library: library) } isTargeted: { dropping = $0 }
         .confirmationDialog("Delete the cluster “\(cluster.name)”?", isPresented: $deleting) {
             Button("Delete cluster", role: .destructive) { library.delete(cluster: cluster.id) }
         } message: { Text("Its chats stay in Messages.") }
@@ -225,7 +232,8 @@ struct ClusterColumn: View {
             let unread = chats.reduce(0) { $0 + $1.unread }
             if unread > 0 { Count(unread) }
             Menu {
-                Button("Add chats…") { model.sheet = .addChats(cluster: cluster.id) }
+                Button("Add chats…") { model.sheet = .addChats(cluster: cluster.id, sub: nil) }
+                Button("New sub-cluster") { model.renaming = library.addSubcluster(named: "", in: cluster.id) }
                 Button("Rename") { model.renaming = cluster.id }
                 Divider()
                 Button("Move left") { library.move(cluster: cluster.id, to: index - 1) }.disabled(index == 0)
@@ -254,6 +262,90 @@ struct ClusterColumn: View {
     }
 }
 
+/// A sub-cluster within a cluster's column: its name (double-click to rename), its new messages, and its chats.
+struct SubclusterSection: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var library: Library
+    let cluster: Cluster
+    let sub: Subcluster
+    @Local private var draft = ""
+    @Local private var dropping = false
+    @FocusState private var naming: Bool
+
+    var body: some View {
+        let chats = library.chats(on: cluster, sub: sub.id)
+        VStack(spacing: 1) {
+            HStack(spacing: 6) {
+                Image(systemName: "folder").font(.system(size: 10)).foregroundStyle(.tertiary)
+                if model.renaming == sub.id {
+                    TextField("Sub-cluster name", text: $draft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .focused($naming)
+                        .onSubmit(finish)
+                        .onExitCommand { model.renaming = nil }
+                        .onChange(of: naming) { _, focused in if !focused { finish() } }
+                } else {
+                    Text(sub.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                        .onTapGesture(count: 2) { model.renaming = sub.id }
+                }
+                Spacer(minLength: 4)
+                let unread = chats.reduce(0) { $0 + $1.unread }
+                if unread > 0 { Count(unread) }
+                Menu {
+                    Button("Add chats…") { model.sheet = .addChats(cluster: cluster.id, sub: sub.id) }
+                    Button("Rename") { model.renaming = sub.id }
+                    Divider()
+                    Button("Delete sub-cluster (its chats stay in \(cluster.name))", role: .destructive) { library.delete(sub: sub.id, in: cluster.id) }
+                } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("\(sub.name) options")
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            ForEach(chats) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster, sub: sub.id) }
+            if chats.isEmpty {
+                Text("Drag chats here, or add them from its menu.").font(.system(size: 11)).foregroundStyle(.tertiary)
+                    .padding(.leading, 26).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.top, 6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(dropping ? Color.accentColor.opacity(0.12) : .clear))
+        .dropDestination(for: String.self) { items, _ in Drop.take(items, into: cluster, sub: sub.id, library: library) } isTargeted: { dropping = $0 }
+        .onAppear { if model.renaming == sub.id { start() } }
+        .onChange(of: model.renaming) { _, now in if now == sub.id { start() } }
+    }
+
+    private func start() {
+        draft = sub.name
+        DispatchQueue.main.async { naming = true }
+    }
+
+    private func finish() {
+        guard model.renaming == sub.id else { return }
+        library.rename(sub: sub.id, in: cluster.id, to: draft)
+        model.renaming = nil
+    }
+}
+
+/// A chat dropped on a cluster or a sub-cluster: only one dragged off a cluster ("cluster|chat"), and not
+/// onto where it already is.
+enum Drop {
+    @MainActor static func take(_ items: [String], into cluster: Cluster, sub: String?, library: Library) -> Bool {
+        var moved = false
+        for item in items {
+            let parts = item.split(separator: "|").map(String.init)
+            guard parts.count == 2, let source = library.store.clusters.first(where: { $0.id == parts[0] }), source.allChats.contains(parts[1]) else { continue }
+            if source.id == cluster.id, cluster.chats(in: sub).contains(parts[1]) { continue }
+            library.move(chat: parts[1], from: source.id, to: cluster.id, sub: sub)
+            moved = true
+        }
+        return moved
+    }
+}
+
 /// A count of new messages.
 struct Count: View {
     let count: Int
@@ -274,6 +366,8 @@ struct ChatRow: View {
     @ObservedObject var library: Library
     let chat: Chat
     let cluster: Cluster
+    /// The sub-cluster it's in (nil: the cluster's own).
+    let sub: String?
     @Local private var hovering = false
 
     var body: some View {
@@ -292,15 +386,19 @@ struct ChatRow: View {
         .onHover { hovering = $0 }
         .onTapGesture { model.open(chat) }
         .draggable(cluster.id + "|" + chat.id)
+        .padding(.leading, sub == nil ? 0 : 10)
         .help(chat.unread > 0 ? "\(chat.unread) new: click to open in Messages" : "Click to open in Messages")
         .contextMenu {
             Button("Reply here…") { model.sheet = .chat(chat.id) }
             Button("Open in Messages") { model.open(chat) }
-            let others = library.store.clusters.filter { $0.id != cluster.id }
-            if !others.isEmpty {
+            // Elsewhere in this cluster (its own list, its sub-clusters), or to another cluster.
+            let here = [(nil as String?, cluster.name)] + cluster.subclusters.map { (Optional($0.id), cluster.name + " › " + $0.name) }
+            let places = here.filter { $0.0 != sub } .map { (cluster.id, $0.0, $0.1) }
+                + library.store.clusters.filter { $0.id != cluster.id }.map { ($0.id, nil as String?, $0.name) }
+            if !places.isEmpty {
                 Menu("Move to") {
-                    ForEach(others) { other in
-                        Button(other.name) { library.move(chat: chat.id, from: cluster.id, to: other.id) }
+                    ForEach(places, id: \.2) { place in
+                        Button(place.2) { library.move(chat: chat.id, from: cluster.id, to: place.0, sub: place.1) }
                     }
                 }
             }
@@ -330,6 +428,8 @@ struct AddChats: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
     let clusterID: String
+    /// Into one of its sub-clusters (nil: the cluster's own list).
+    var sub: String? = nil
     @Local private var query = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -347,7 +447,8 @@ struct AddChats: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Chats in \(cluster?.name ?? "the cluster")").font(.headline)
+                Text("Chats in \(cluster.map { c in sub.flatMap { id in c.subclusters.first { $0.id == id } }.map { c.name + " › " + $0.name } ?? c.name } ?? "the cluster")")
+                    .font(.headline)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
@@ -356,7 +457,7 @@ struct AddChats: View {
                 Text("leitmotif can't read Messages yet, so there are no chats to choose from.").font(.system(size: 12)).foregroundStyle(.secondary)
             }
             List(found) { chat in
-                let on = cluster?.chats.contains(chat.id) ?? false
+                let on = cluster?.chats(in: sub).contains(chat.id) ?? false
                 HStack(spacing: 8) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accentColor : .secondary)
                     Text(chat.name).lineLimit(1)
@@ -365,7 +466,7 @@ struct AddChats: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    if on { library.remove(chat: chat.id, from: clusterID) } else { library.add(chat: chat.id, to: clusterID) }
+                    if on { library.remove(chat: chat.id, from: clusterID) } else { library.add(chat: chat.id, to: clusterID, sub: sub) }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)

@@ -46,7 +46,10 @@ enum Picture {
                 notch.rects = NotchModel.Rects(tab: flip(tab.frame), pop: flip(popped.frame), open: flip(open.frame))
                 notch.isOpen = mode == "notch-open" || mode == "notch-spread"
                 notch.hovering = mode == "notch-popped"
-                if mode == "notch-spread" { notch.expanded = library.store.clusters.dropFirst().first?.id }
+                if mode == "notch-spread" {
+                    notch.expanded = library.store.clusters.last?.id
+                    notch.expandedSub = library.store.clusters.last?.subclusters.first?.id
+                }
                 size = NSSize(width: screen.width, height: screen.height)
                 root = AnyView(ZStack(alignment: .topLeading) {
                     LinearGradient(colors: [.indigo.opacity(0.55), .teal.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)

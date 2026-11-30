@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "following Messages for the clusters")
         library.audioConverter = Osascript.m4a
         model.showClusters = { [weak self] in self?.showWindow() }
+        model.backToNotch = { [weak self] in self?.backToNotch() }
         model.panelChanged = { [weak self] in self?.panel.update() }
         // Messages is first read once people's names are in (or not long after), so the snapshot isn't
         // written with numbers and then again with names.
@@ -58,6 +59,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// Closing the clusters' window (its button, or ⌘W) goes back to the notch on Messages.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        backToNotch()
+        return false
+    }
+
+    /// The window put away, and Messages brought forward, with the notch on it.
+    func backToNotch() {
+        window?.orderOut(nil)
+        if let messages = NSRunningApplication.runningApplications(withBundleIdentifier: PanelController.messages).first {
+            messages.activate()
+        } else {
+            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Messages.app"))
+        }
+    }
+
     @objc func showWindow() {
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 680),
@@ -70,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.contentView = NSHostingView(rootView: RootView(model: model, library: library))
             window.setFrameAutosaveName("clusters")
             if !window.setFrameUsingName("clusters") { window.center() }
+            // Its close button is leitmotif's own, back to the notch (see TopBar).
+            window.standardWindowButton(.closeButton)?.isHidden = true
             window.delegate = self
             self.window = window
         }
@@ -91,12 +110,14 @@ final class AppModel: ObservableObject {
     var showClusters: () -> Void = {}
     /// Tells the panel its setting changed.
     var panelChanged: () -> Void = {}
+    /// Puts the clusters' window away and goes back to the notch on Messages.
+    var backToNotch: () -> Void = {}
 
     enum Sheet: Identifiable, Equatable {
-        case addChats(cluster: String), settings, chat(String)
+        case addChats(cluster: String, sub: String?), settings, chat(String)
         var id: String {
             switch self {
-            case let .addChats(cluster): return "add-" + cluster
+            case let .addChats(cluster, sub): return "add-" + cluster + (sub.map { "-" + $0 } ?? "")
             case .settings: return "settings"
             case let .chat(chat): return "chat-" + chat
             }

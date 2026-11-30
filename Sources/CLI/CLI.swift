@@ -48,7 +48,13 @@ enum CLI {
         if snapshot.clusters.isEmpty { out += "No clusters yet.\n" }
         for cluster in snapshot.clusters {
             out += cluster.name + (cluster.unread > 0 ? "  (\(cluster.unread) new)" : "") + "\n"
-            for chat in cluster.chats { out += "  " + (chat.unread > 0 ? "● " : "  ") + chat.name + (chat.unread > 0 ? "  \(chat.unread)" : "") + "\n" }
+            let line = { (chat: Snapshot.ChatEntry, indent: String) in indent + (chat.unread > 0 ? "● " : "  ") + chat.name + (chat.unread > 0 ? "  \(chat.unread)" : "") + "\n" }
+            let inSub = Set((cluster.subclusters ?? []).flatMap(\.chats))
+            for chat in cluster.chats where !inSub.contains(chat.id) { out += line(chat, "  ") }
+            for sub in cluster.subclusters ?? [] {
+                out += "  " + sub.name + "\n"
+                for id in sub.chats { if let chat = cluster.chats.first(where: { $0.id == id }) { out += line(chat, "    ") } }
+            }
         }
         return out
     }

@@ -45,6 +45,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .cluster li button.open { background: var(--accent); color: #fff; }
 .cluster li button.open .when { color: #ffffffcc; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+.cluster li.sub { color: var(--dim); font-size: 11px; font-weight: 600; padding: 10px 8px 2px; }
+.cluster li.in button { padding-left: 20px; }
 .unread .dot { background: var(--dot); }
 .unread .name { font-weight: 600; }
 .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -191,18 +193,19 @@ function renderClusters() {
     column.append(head);
     const list = el("ul");
     if (!cluster.chats.length) list.append(el("li", "empty", "No chats in this cluster."));
+    // Its own chats, then each sub-cluster's, under its name.
+    const subs = cluster.subclusters || [];
+    const inSub = new Set(subs.flatMap((sub) => sub.chats));
     for (const chat of cluster.chats) {
       counted.set(chat.id, chat.unread);
-      const item = el("li");
-      const button = el("button", (chat.unread ? "unread" : "") + (state.open && state.open.id === chat.id ? " open" : ""));
-      button.type = "button";
-      button.append(el("span", "dot"), el("span", "name", chat.name));
-      if (chat.unread) button.append(el("span", "badge", String(chat.unread)));
-      else button.append(el("span", "when", when(chat.changed)));
-      button.setAttribute("aria-label", chat.name + (chat.unread ? ", " + chat.unread + " new" : ""));
-      button.addEventListener("click", () => openChat(chat));
-      item.append(button);
-      list.append(item);
+      if (!inSub.has(chat.id)) list.append(chatItem(chat, false));
+    }
+    for (const sub of subs) {
+      list.append(el("li", "sub", sub.name));
+      for (const id of sub.chats) {
+        const chat = cluster.chats.find((c) => c.id === id);
+        if (chat) list.append(chatItem(chat, true));
+      }
     }
     column.append(list);
     root.append(column);
@@ -210,6 +213,19 @@ function renderClusters() {
   // Each chat once, however many clusters it's on.
   const total = Array.from(counted.values()).reduce((a, b) => a + b, 0);
   document.title = (total ? "(" + total + ") " : "") + "leitmotif";
+}
+
+function chatItem(chat, inSub) {
+  const item = el("li", inSub ? "in" : "");
+  const button = el("button", (chat.unread ? "unread" : "") + (state.open && state.open.id === chat.id ? " open" : ""));
+  button.type = "button";
+  button.append(el("span", "dot"), el("span", "name", chat.name));
+  if (chat.unread) button.append(el("span", "badge", String(chat.unread)));
+  else button.append(el("span", "when", when(chat.changed)));
+  button.setAttribute("aria-label", chat.name + (chat.unread ? ", " + chat.unread + " new" : ""));
+  button.addEventListener("click", () => openChat(chat));
+  item.append(button);
+  return item;
 }
 
 function findChat(id) {

@@ -83,6 +83,10 @@ the counts are as it last saw them: show them dimmed, or not at all.
   - `clusters`: in the owner's order.
 - **A cluster:** `id` (stable; "b" and hex), `name`, `unread` (its chats' together), `changed` (its newest
   message, either way), `incoming` (its newest message from someone else), `chats`.
+- **Sub-clusters:** a cluster can hold sub-clusters (one level). Its `chats` (and `unread`, `changed`, `incoming`)
+  still cover every chat in it, its sub-clusters' included, so a badge needs nothing more. A cluster that has any
+  also carries `subclusters: [{id, name, chats}]`, each with the ids of its chats (each also in the cluster's
+  `chats`); the key is absent otherwise. Oyl may group a cluster's chats by them, but needn't.
 - **A chat:** `id` (stable and opaque: a salted hash, "c" and hex, never a number), `name` (a contact's name,
   a group's name, or a number when Contacts isn't allowed), `unread`, `changed`, `incoming`, `group` (a group
   chat).

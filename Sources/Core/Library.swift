@@ -66,7 +66,7 @@ final class Library: ObservableObject, WebBackend {
     func chat(_ id: String) -> Chat? { byID[id] }
 
     /// New messages on the clusters, each chat counted once (a chat can be on several clusters).
-    var unreadOnClusters: Int { Set(store.clusters.flatMap(\.chats)).compactMap { byID[$0]?.unread }.reduce(0, +) }
+    var unreadOnClusters: Int { Set(store.clusters.flatMap(\.allChats)).compactMap { byID[$0]?.unread }.reduce(0, +) }
 
     // MARK: Reading
 
@@ -209,38 +209,86 @@ final class Library: ObservableObject, WebBackend {
         }
     }
 
-    /// Puts `chat` on the cluster (at the end, or at `index`), once.
-    func add(chat: String, to cluster: String, at index: Int? = nil) {
+    /// Puts `chat` in the cluster, or in one of its sub-clusters (at the end, or at `index`): once in the
+    /// cluster, so it leaves wherever else in it it was.
+    func add(chat: String, to cluster: String, sub: String? = nil, at index: Int? = nil) {
         change { store in
             guard let i = store.clusters.firstIndex(where: { $0.id == cluster }) else { return }
-            store.clusters[i].chats.removeAll { $0 == chat }
-            let place = index.map { max(0, min($0, store.clusters[i].chats.count)) } ?? store.clusters[i].chats.count
-            store.clusters[i].chats.insert(chat, at: place)
+            Self.place(chat, in: &store.clusters[i], sub: sub, at: index)
         }
     }
 
-    /// Moves `chat` from one cluster to another in one change (so Oyl never sees it on both).
-    func move(chat: String, from: String, to: String) {
-        guard from != to else { return }
+    /// Moves `chat` from one cluster to another (or to one of its sub-clusters) in one change, so Oyl never
+    /// sees it in both.
+    func move(chat: String, from: String, to: String, sub: String? = nil) {
         change { store in
             guard let target = store.clusters.firstIndex(where: { $0.id == to }) else { return }
-            if let source = store.clusters.firstIndex(where: { $0.id == from }) { store.clusters[source].chats.removeAll { $0 == chat } }
-            store.clusters[target].chats.removeAll { $0 == chat }
-            store.clusters[target].chats.append(chat)
+            if from != to, let source = store.clusters.firstIndex(where: { $0.id == from }) { Self.take(chat, from: &store.clusters[source]) }
+            Self.place(chat, in: &store.clusters[target], sub: sub, at: nil)
         }
     }
 
+    /// Takes `chat` out of the cluster altogether (its sub-clusters too).
     func remove(chat: String, from cluster: String) {
         change { store in
             guard let i = store.clusters.firstIndex(where: { $0.id == cluster }) else { return }
-            store.clusters[i].chats.removeAll { $0 == chat }
+            Self.take(chat, from: &store.clusters[i])
         }
     }
 
-    /// The chats on a cluster, in its order (those Messages no longer has are left out).
-    func chats(on cluster: Cluster) -> [Chat] { cluster.chats.compactMap { byID[$0] } }
+    private static func take(_ chat: String, from cluster: inout Cluster) {
+        cluster.chats.removeAll { $0 == chat }
+        for s in cluster.subclusters.indices { cluster.subclusters[s].chats.removeAll { $0 == chat } }
+    }
 
-    func isOnACluster(_ chat: String) -> Bool { store.clusters.contains { $0.chats.contains(chat) } }
+    private static func place(_ chat: String, in cluster: inout Cluster, sub: String?, at index: Int?) {
+        take(chat, from: &cluster)
+        if let sub, let s = cluster.subclusters.firstIndex(where: { $0.id == sub }) {
+            let at = index.map { max(0, min($0, cluster.subclusters[s].chats.count)) } ?? cluster.subclusters[s].chats.count
+            cluster.subclusters[s].chats.insert(chat, at: at)
+        } else {
+            let at = index.map { max(0, min($0, cluster.chats.count)) } ?? cluster.chats.count
+            cluster.chats.insert(chat, at: at)
+        }
+    }
+
+    // MARK: Sub-clusters
+
+    @discardableResult
+    func addSubcluster(named name: String, in cluster: String) -> String {
+        let id = Ids.cluster()
+        change { store in
+            guard let i = store.clusters.firstIndex(where: { $0.id == cluster }) else { return }
+            store.clusters[i].subclusters.append(Subcluster(id: id, name: Self.cleanName(name, or: "Group \(store.clusters[i].subclusters.count + 1)")))
+        }
+        return id
+    }
+
+    func rename(sub id: String, in cluster: String, to name: String) {
+        let name = Self.cleanName(name, or: "")
+        guard !name.isEmpty else { return }
+        change { store in
+            guard let i = store.clusters.firstIndex(where: { $0.id == cluster }), let s = store.clusters[i].subclusters.firstIndex(where: { $0.id == id }) else { return }
+            store.clusters[i].subclusters[s].name = name
+        }
+    }
+
+    /// Deletes a sub-cluster; its chats stay in the cluster.
+    func delete(sub id: String, in cluster: String) {
+        change { store in
+            guard let i = store.clusters.firstIndex(where: { $0.id == cluster }), let s = store.clusters[i].subclusters.firstIndex(where: { $0.id == id }) else { return }
+            let kept = store.clusters[i].subclusters.remove(at: s).chats
+            store.clusters[i].chats += kept.filter { !store.clusters[i].chats.contains($0) }
+        }
+    }
+
+    /// Every chat in a cluster (its sub-clusters' too), in its order (those Messages no longer has left out).
+    func chats(on cluster: Cluster) -> [Chat] { cluster.allChats.compactMap { byID[$0] } }
+
+    /// The chats in a cluster's own list, or in one of its sub-clusters.
+    func chats(on cluster: Cluster, sub: String?) -> [Chat] { cluster.chats(in: sub).compactMap { byID[$0] } }
+
+    func isOnACluster(_ chat: String) -> Bool { store.clusters.contains { $0.allChats.contains(chat) } }
 
     var web: Bool {
         get { store.web }
@@ -367,7 +415,7 @@ final class Library: ObservableObject, WebBackend {
 
     func attachment(_ id: Int64, range: String?) async -> WebResponse {
         let reader = self.reader
-        let allowed = Set(store.clusters.flatMap(\.chats).compactMap { byID[$0] }.flatMap(\.rowids))
+        let allowed = Set(store.clusters.flatMap(\.allChats).compactMap { byID[$0] }.flatMap(\.rowids))
         let convert = audioConverter
         return await Task.detached { () -> WebResponse in
             guard let file = try? reader.attachment(id) else { return .text(404, "No such attachment") }

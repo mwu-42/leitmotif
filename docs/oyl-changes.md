@@ -51,3 +51,13 @@ The owner renamed boards to clusters, all the way through. `docs/oyl-integration
   integration document, which already says clusters. If Oyl did take them in, rename what it reads.
 
 When it's taken in, write `3` into `~/Oyl/.leitmotif-sync`.
+
+## 4 · 2026-11-30 · sub-clusters within a cluster
+
+- A cluster can now hold sub-clusters (one level deep). In `clusters.json` (and `leitmotif clusters --json`) a
+  cluster that has any carries `subclusters: [{id, name, chats: [chat id, ...]}]`; the key is absent otherwise.
+- A cluster's `chats`, `unread`, `changed` and `incoming` still cover every chat in it, its sub-clusters' included,
+  so badges and the ring rule work unchanged. Keep the new field (as every field); Oyl may group a cluster's chats
+  by sub-cluster where it lists them, but needn't. `docs/oyl-integration.md` says the same.
+
+When it's taken in, write `4` into `~/Oyl/.leitmotif-sync`.

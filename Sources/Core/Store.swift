@@ -30,11 +30,13 @@ enum Paths {
 struct Cluster: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var name: String
-    /// Chat ids (`Chat.id`), in the order shown.
+    /// Its own chat ids (`Chat.id`, not in one of its sub-clusters), in the order shown.
     var chats: [String]
+    /// Groupings within it, one level deep, each with chats of its own.
+    var subclusters: [Subcluster] = []
 
-    init(id: String, name: String, chats: [String]) {
-        (self.id, self.name, self.chats) = (id, name, chats)
+    init(id: String, name: String, chats: [String], subclusters: [Subcluster] = []) {
+        (self.id, self.name, self.chats, self.subclusters) = (id, name, chats, subclusters)
     }
 
     init(from decoder: Decoder) throws {
@@ -42,7 +44,24 @@ struct Cluster: Codable, Equatable, Identifiable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Cluster"
         chats = try c.decodeIfPresent([String].self, forKey: .chats) ?? []
+        subclusters = try c.decodeIfPresent([Subcluster].self, forKey: .subclusters) ?? []
     }
+
+    /// Every chat in it, its own then its sub-clusters', each once.
+    var allChats: [String] {
+        var seen = Set<String>()
+        return (chats + subclusters.flatMap(\.chats)).filter { seen.insert($0).inserted }
+    }
+
+    /// The chats in it or in one of its sub-clusters (nil: its own).
+    func chats(in sub: String?) -> [String] { sub.map { id in subclusters.first { $0.id == id }?.chats ?? [] } ?? chats }
+}
+
+/// A grouping within a cluster, with chats of its own.
+struct Subcluster: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    var chats: [String] = []
 }
 
 /// A browser paired with the PC page, known by its key's hash (the key's only in the browser).

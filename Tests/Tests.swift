@@ -73,6 +73,9 @@ enum Tests {
         for name in ["Alex Example", "+1 (555) 000-5555"] { if let id = byName[name] { library.add(chat: id, to: family) } }
         for name in ["Study group", "+1 (555) 000-6666", "Alex Example, +1 (555) 000-3333 & Riley Rowe"] { if let id = byName[name] { library.add(chat: id, to: school) } }
         for name in ["Sam Sample", "+1 (555) 000-7777"] { if let id = byName[name] { library.add(chat: id, to: friends) } }
+        let roommates = library.addSubcluster(named: "Roommates", in: friends)
+        if let id = byName["+1 (555) 000-7777"] { library.add(chat: id, to: friends, sub: roommates) }
+        if let id = byName["Study group"] { library.add(chat: id, to: friends, sub: roommates) }
         print("demo world in \(scratch.path): \(library.chats.count) chats, \(library.store.clusters.count) clusters")
         exit(0)
     }
@@ -203,7 +206,7 @@ enum Tests {
         let popped = Notch.place(beside: window, screens: [screen], open: false, popped: true)
         check(popped == Notch.Place(frame: CGRect(x: 380, y: 452, width: 20, height: 202)), "popped out from its middle: \(String(describing: popped))")
         let drawer = Notch.place(beside: window, screens: [screen], open: true)
-        check(drawer == Notch.Place(frame: CGRect(x: 100, y: 112, width: 300, height: 536)), "opened leftwards from the same top: \(String(describing: drawer))")
+        check(drawer == Notch.Place(frame: CGRect(x: 200, y: 112, width: 200, height: 536)), "opened leftwards from the same top, 200 pt wide: \(String(describing: drawer))")
         check([tab, popped, drawer].allSatisfy { ($0?.frame.maxX ?? .infinity) <= window.minX }, "never over Messages' window")
         let tight = CGRect(x: 180, y: 100, width: 800, height: 600)
         check(Notch.place(beside: tight, screens: [screen], open: true)?.frame == CGRect(x: 0, y: 112, width: 180, height: 536),
@@ -486,6 +489,28 @@ enum Tests {
         library.add(chat: alex.id, to: school)
         check(library.unreadOnClusters == library.chats.filter { [alex.id, study.id].contains($0.id) }.reduce(0) { $0 + $1.unread }, "a chat on two clusters counted once")
         library.remove(chat: alex.id, from: school)
+        // Sub-clusters: groupings within a cluster, each with chats of its own.
+        let group = library.addSubcluster(named: "  Close family ", in: family)
+        library.add(chat: study.id, to: family, sub: group)
+        var fam = library.store.clusters[0]
+        check(fam.subclusters.map(\.name) == ["Close family"] && fam.subclusters[0].chats == [study.id] && fam.chats == [alex.id], "a sub-cluster made and filled")
+        check(fam.allChats == [alex.id, study.id] && library.chats(on: fam).count == 2, "a cluster's chats include its sub-clusters'")
+        library.add(chat: alex.id, to: family, sub: group)
+        fam = library.store.clusters[0]
+        check(fam.chats.isEmpty && fam.subclusters[0].chats == [study.id, alex.id], "a chat is in one place within a cluster")
+        let entry = Snapshot.read(snapshotURL)?.clusters.first
+        check(entry?.chats.count == 2 && entry?.subclusters?.first?.chats == [study.id, alex.id] && entry?.unread == library.chats(on: fam).reduce(0) { $0 + $1.unread },
+              "the snapshot keeps every chat in the cluster's own list (Oyl's counts unchanged), and says which are in each sub-cluster")
+        library.rename(sub: group, in: family, to: "Parents")
+        library.move(chat: alex.id, from: family, to: family)
+        fam = library.store.clusters[0]
+        check(fam.subclusters[0].name == "Parents" && fam.chats == [alex.id] && fam.subclusters[0].chats == [study.id], "renamed; a chat moved out to the cluster")
+        library.delete(sub: group, in: family)
+        fam = library.store.clusters[0]
+        check(fam.subclusters.isEmpty && fam.chats == [alex.id, study.id], "a sub-cluster deleted, its chats kept in the cluster")
+        check(Snapshot.read(snapshotURL)?.clusters.first?.subclusters == nil, "no subclusters key for a cluster without any")
+        library.remove(chat: study.id, from: family)
+
         library.move(cluster: school, to: 0)
         check(library.store.clusters.map(\.name) == ["School", "Family"], "clusters reordered")
         library.remove(chat: alex.id, from: family)

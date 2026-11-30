@@ -74,6 +74,7 @@ final class PanelController {
         notch.stays = false
         notch.hovering = false
         notch.expanded = nil
+        notch.expandedSub = nil
         spread = false
         pointedAt = nil
         leftAt = nil
@@ -93,6 +94,7 @@ final class PanelController {
         leftAt = nil
         notch.stays = stays
         notch.expanded = nil
+        notch.expandedSub = nil
         // The window spreads first (the shape still drawn folded), then the shape springs open in it.
         spread = true
         layout(last.tab, last.popped, last.open)
@@ -111,6 +113,7 @@ final class PanelController {
             notch.isOpen = false
             notch.stays = false
             notch.expanded = nil
+            notch.expandedSub = nil
         }
         leftAt = nil
         shrinking?.cancel()
@@ -232,8 +235,10 @@ final class NotchModel: ObservableObject {
     /// Clicked open: stays till it's clicked shut (or a chat in it is chosen).
     @Published var stays = false
     @Published var hovering = false
-    /// The cluster spread out to show all its chats (the rest stay stacked).
+    /// The cluster spread out to show all its chats (the rest stay stacked), and the sub-cluster spread
+    /// out within it.
     @Published var expanded: String?
+    @Published var expandedSub: String?
     @Published var rects = Rects()
     var toggled: () -> Void = {}
     /// A chat was chosen in it: it folds.
@@ -321,7 +326,8 @@ struct Drawer: View {
     @ObservedObject var library: Library
     @Namespace private var faces
 
-    var columns: Int { max(1, Int((notch.rects.open.width - 28) / 88)) }
+    /// Two faces across at most (one when the drawer's narrow).
+    var columns: Int { min(2, max(1, Int((notch.rects.open.width - 44) / Face.cell))) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -357,13 +363,16 @@ struct Drawer: View {
     }
 }
 
-/// A cluster, stacked: its name, its new messages, and its chats as a pile of faces; spread out (when
-/// clicked), all its chats, the pile's faces flowing to their places.
+/// A cluster (or a sub-cluster within one), stacked: its name, its new messages, and its chats as a pile
+/// of faces; spread out (when clicked), all its chats, the pile's faces flowing to their places, and (for a
+/// cluster) its sub-clusters, each stacked in turn.
 struct ClusterStack: View {
     @ObservedObject var notch: NotchModel
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
     let cluster: Cluster
+    /// A sub-cluster of `cluster`, drawn within it (nil: the cluster itself).
+    var sub: Subcluster? = nil
     let columns: Int
     let faces: Namespace.ID
     @Local private var hovering = false
@@ -371,60 +380,78 @@ struct ClusterStack: View {
     static let spread = Animation.spring(response: 0.42, dampingFraction: 0.78)
     static let pile = 4
 
-    var isSpread: Bool { notch.expanded == cluster.id }
+    var id: String { sub?.id ?? cluster.id }
+    var name: String { sub?.name ?? cluster.name }
+    var isSpread: Bool { sub == nil ? notch.expanded == cluster.id : notch.expandedSub == sub?.id }
+    /// What's spread out shows only its own chats (its sub-clusters stack below them); the pile, all of them.
+    var own: [Chat] { library.chats(on: cluster, sub: sub?.id) }
+    var all: [Chat] { sub == nil ? library.chats(on: cluster) : own }
 
     var body: some View {
-        let chats = library.chats(on: cluster)
-        let unread = chats.reduce(0) { $0 + $1.unread }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(cluster.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+        let unread = all.reduce(0) { $0 + $1.unread }
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                if sub != nil { Image(systemName: "folder").font(.system(size: 9)).foregroundStyle(.tertiary) }
+                Text(name).font(.system(size: sub == nil ? 12 : 11, weight: .semibold)).lineLimit(1)
                 if unread > 0 { Count(unread) }
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isSpread ? 90 : 0))
             }
-            if chats.isEmpty {
-                Text("No chats in it yet.").font(.system(size: 11)).foregroundStyle(.secondary)
+            if all.isEmpty {
+                Text("No chats in it yet.").font(.system(size: 10)).foregroundStyle(.secondary)
             } else if isSpread {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(stride(from: 0, to: chats.count, by: columns)), id: \.self) { start in
-                        HStack(alignment: .top, spacing: 4) {
-                            ForEach(Array(chats[start..<min(start + columns, chats.count)].enumerated()), id: \.element.id) { offset, chat in
-                                Face(notch: notch, model: model, library: library, chat: chat, faces: faces)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(stride(from: 0, to: own.count, by: columns)), id: \.self) { start in
+                        HStack(alignment: .top, spacing: 2) {
+                            ForEach(Array(own[start..<min(start + columns, own.count)].enumerated()), id: \.element.id) { offset, chat in
+                                Face(notch: notch, model: model, library: library, chat: chat, faces: faces, key: id + "/" + chat.id)
                                     .transition(.scale(scale: 0.6).combined(with: .opacity).animation(Self.spread.delay(Double(start + offset) * 0.025)))
                             }
+                        }
+                    }
+                    if sub == nil {
+                        ForEach(cluster.subclusters) { inner in
+                            ClusterStack(notch: notch, model: model, library: library, cluster: cluster, sub: inner, columns: columns, faces: faces)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
                 }
             } else {
                 // The pile: the first few faces overlapping, and how many more.
-                HStack(spacing: -12) {
-                    ForEach(Array(chats.prefix(Self.pile).enumerated()), id: \.element.id) { index, chat in
-                        FaceCircle(library: library, chat: chat, size: 34)
-                            .overlay(Circle().strokeBorder(NotchView.colour, lineWidth: 2))
-                            .overlay(alignment: .topTrailing) { if chat.unread > 0 { Circle().fill(Theme.unread).frame(width: 9, height: 9) } }
-                            .matchedGeometryEffect(id: chat.id, in: faces)
+                HStack(spacing: -9) {
+                    ForEach(Array(all.prefix(Self.pile).enumerated()), id: \.element.id) { index, chat in
+                        FaceCircle(library: library, chat: chat, size: 28)
+                            .overlay(Circle().strokeBorder(NotchView.colour, lineWidth: 1.5))
+                            .overlay(alignment: .topTrailing) { if chat.unread > 0 { Circle().fill(Theme.unread).frame(width: 8, height: 8) } }
+                            .matchedGeometryEffect(id: id + "/" + chat.id, in: faces)
                             .zIndex(Double(Self.pile - index))
                     }
-                    if chats.count > Self.pile {
-                        Text("+\(chats.count - Self.pile)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 18)
+                    if all.count > Self.pile {
+                        Text("+\(all.count - Self.pile)").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 14)
                     }
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(hovering || isSpread ? 0.07 : 0.04)))
+        .padding(sub == nil ? 11 : 8)
+        .background(RoundedRectangle(cornerRadius: sub == nil ? 13 : 10).fill(Color.primary.opacity(hovering || isSpread ? 0.07 : 0.04)))
         .scaleEffect(hovering && !isSpread ? 1.015 : 1)
-        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .contentShape(RoundedRectangle(cornerRadius: 13))
         .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
         .onTapGesture {
-            withAnimation(Self.spread) { notch.expanded = isSpread ? nil : cluster.id }
+            withAnimation(Self.spread) {
+                if let sub {
+                    notch.expandedSub = isSpread ? nil : sub.id
+                } else {
+                    notch.expandedSub = nil
+                    notch.expanded = isSpread ? nil : cluster.id
+                }
+            }
         }
         .accessibilityElement(children: isSpread ? .contain : .combine)
-        .accessibilityLabel(cluster.name + (unread > 0 ? ", \(unread) new" : ""))
+        .accessibilityLabel(name + (unread > 0 ? ", \(unread) new" : ""))
         .accessibilityHint(isSpread ? "Shows its chats" : "Spreads out its chats")
     }
 }
@@ -437,28 +464,32 @@ struct Face: View {
     @ObservedObject var library: Library
     let chat: Chat
     let faces: Namespace.ID
+    /// Its place among the faces (a chat may be in more than one cluster).
+    let key: String
     @Local private var hovering = false
 
-    static let size: CGFloat = 52
+    /// As big as a group chat's faces in Messages.
+    static let size: CGFloat = 40
+    static let cell: CGFloat = 70
 
     var body: some View {
         VStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
                 FaceCircle(library: library, chat: chat, size: Self.size)
-                    .matchedGeometryEffect(id: chat.id, in: faces)
+                    .matchedGeometryEffect(id: key, in: faces)
                 if chat.unread > 0 {
-                    Count(chat.unread).overlay(Capsule().strokeBorder(NotchView.colour, lineWidth: 2)).offset(x: 4, y: -2)
+                    Count(chat.unread).overlay(Capsule().strokeBorder(NotchView.colour, lineWidth: 1.5)).scaleEffect(0.85).offset(x: 5, y: -3)
                 }
             }
             .scaleEffect(hovering ? 1.08 : 1)
             Text(chat.name)
-                .font(.system(size: 11, weight: chat.unread > 0 ? .semibold : .regular))
+                .font(.system(size: 10, weight: chat.unread > 0 ? .semibold : .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(width: 80)
+                .frame(width: Self.cell - 4)
         }
-        .padding(.vertical, 4)
-        .frame(width: 84)
+        .padding(.vertical, 3)
+        .frame(width: Self.cell)
         .contentShape(Rectangle())
         .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
         .onTapGesture {
