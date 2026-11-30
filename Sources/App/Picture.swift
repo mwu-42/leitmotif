@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// `leitmotif __snapshot <file.png> [clusters|settings|add:<n>|chat:<n>|notch|notch-open] [dark] [contacts]`: draws the window (or
+/// `leitmotif __snapshot <file.png> [clusters|settings|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread] [dark] [contacts]`: draws the window (or
 /// a sheet) into a picture without showing anything: no Dock icon, no window on screen, nothing brought
 /// forward. Only with a scratch `LEITMOTIF_HOME` and a synthetic `LEITMOTIF_CHATDB` (make one with
 /// `build/test/leitmotif-tests --demo`). Never asks for Contacts or sends anything.
@@ -35,20 +35,25 @@ enum Picture {
                 guard library.store.clusters.indices.contains(index) else { return 2 }
                 root = AnyView(AddChats(model: model, library: library, clusterID: library.store.clusters[index].id))
                 size = NSSize(width: 440, height: 540)
-            case "notch", "notch-open":
-                // The notch on a stand-in for Messages' window's edge (its glass needs something behind it).
+            case "notch", "notch-popped", "notch-open", "notch-spread":
+                // The notch beside a stand-in for Messages' window's edge, laid out as on screen.
+                let window = CGRect(x: 320, y: 0, width: 400, height: 660), screen = CGRect(x: 0, y: 0, width: 720, height: 660)
+                guard let tab = Notch.place(beside: window, screens: [screen], open: false),
+                      let popped = Notch.place(beside: window, screens: [screen], open: false, popped: true),
+                      let open = Notch.place(beside: window, screens: [screen], open: true) else { return 2 }
                 let notch = NotchModel()
-                notch.isOpen = mode == "notch-open"
-                notch.flush = !arguments.contains("over")
-                let tab = notch.isOpen ? Notch.open : Notch.tab
-                size = NSSize(width: tab.width + 160, height: tab.height + 120)
-                root = AnyView(HStack(spacing: 0) {
-                    VStack { NotchView(notch: notch, model: model, library: library, glass: false).frame(width: tab.width, height: tab.height); Spacer() }
-                        .padding(.top, 52)
-                    Rectangle().fill(Color(nsColor: .windowBackgroundColor)).overlay(alignment: .topLeading) {
-                        Text("Messages").font(.system(size: 13, weight: .semibold)).padding(16)
-                    }
-                }.background(LinearGradient(colors: [.indigo.opacity(0.55), .teal.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                let flip = { (r: CGRect) in CGRect(x: r.minX, y: screen.maxY - r.maxY, width: r.width, height: r.height) }
+                notch.rects = NotchModel.Rects(tab: flip(tab.frame), pop: flip(popped.frame), open: flip(open.frame))
+                notch.isOpen = mode == "notch-open" || mode == "notch-spread"
+                notch.hovering = mode == "notch-popped"
+                if mode == "notch-spread" { notch.expanded = library.store.clusters.dropFirst().first?.id }
+                size = NSSize(width: screen.width, height: screen.height)
+                root = AnyView(ZStack(alignment: .topLeading) {
+                    LinearGradient(colors: [.indigo.opacity(0.55), .teal.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Rectangle().fill(NotchView.colour).frame(width: window.width).offset(x: window.minX)
+                        .overlay(alignment: .topLeading) { Text("Messages").font(.system(size: 13, weight: .semibold)).padding(16).offset(x: window.minX) }
+                    NotchView(notch: notch, model: model, library: library)
+                })
             case let one where one.hasPrefix("chat:"):
                 let index = Int(one.dropFirst(5)) ?? 0
                 guard library.chats.indices.contains(index) else { return 2 }

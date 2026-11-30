@@ -279,7 +279,7 @@ struct ChatRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Circle().fill(chat.unread > 0 ? Theme.unread : .clear).frame(width: 8, height: 8)
-            Image(systemName: chat.isGroup ? "person.2.fill" : "person.fill").font(.system(size: 10)).foregroundStyle(.tertiary).frame(width: 14)
+            FaceCircle(library: library, chat: chat, size: 20)
             Text(chat.name).font(.system(size: 13, weight: chat.unread > 0 ? .semibold : .regular)).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 4)
             if chat.unread > 0 { Count(chat.unread) }
@@ -304,6 +304,7 @@ struct ChatRow: View {
                     }
                 }
             }
+            if chat.isGroup { PhotoMenu(model: model, library: library, chat: chat) }
             Divider()
             Button("Remove from cluster") { library.remove(chat: chat.id, from: cluster.id) }
         }

@@ -21,6 +21,8 @@ struct Chat: Equatable, Sendable, Identifiable {
     var incoming: Date?
     /// What it's called: its name, or its people's names (from Contacts when allowed), or their numbers.
     var name = ""
+    /// A group's photo, as Messages has it (a file of Messages'); nil for none, or a person's chat.
+    var photo: URL?
 }
 
 /// What Oyl reads: `clusters.json` in leitmotif's folder, and `leitmotif clusters --json` (the same). See
@@ -89,16 +91,20 @@ struct Snapshot: Codable, Equatable, Sendable {
 func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
 /// Where leitmotif's notch sits on Messages' window (all in AppKit's coordinates): the Mac's notch turned
-/// on its side, long and shallow, on the outside of the window's left edge near its top (below its rounded
-/// corner and title bar); it opens into a drawer from the same place. With too little room for the whole
-/// drawer to the window's left, the drawer opens from the notch's outer edge over the window; only a
-/// window against its screen's left edge puts the notch just inside it.
+/// on its side, slim and long, on the outside of the window's left edge near its top (below its rounded
+/// corner and title bar). It opens into a drawer from the same place, always outside the window: as wide
+/// as the room to its left allows (up to 300 pt). It never covers any of Messages' window: with no room for
+/// it to the window's left, there's no notch.
 enum Notch {
     /// Folded: its depth out from the window, and its length along the window's edge (its ears included).
-    static let tab = CGSize(width: 30, height: 180)
+    static let tab = CGSize(width: 14, height: 190)
+    /// Pointed at: a little bigger, popped out.
+    static let popped = CGSize(width: 20, height: 202)
     static let open = CGSize(width: 300, height: 540)
-    /// The curves where it meets the window's edge (the notch's "ears"), and its outer corners.
-    static let ear: CGFloat = 8
+    /// The narrowest a drawer may be (one face across).
+    static let narrowest: CGFloat = 120
+    /// The curves where it meets the window's edge (the notch's "ears").
+    static let ear: CGFloat = 6
     /// How far below the window's top the notch starts.
     static let below: CGFloat = 52
     /// The shortest it may be, on a short window.
@@ -106,30 +112,26 @@ enum Notch {
 
     struct Place: Equatable {
         var frame: CGRect
-        /// Inside the window's edge (the window's against its screen's left edge): it meets the window on
-        /// its left, not its right.
-        var inside: Bool
-        /// Meeting the window's edge (its ears drawn there); false for a drawer opened over the window.
-        var flush: Bool
     }
 
-    static func place(beside window: CGRect, screens: [CGRect], open isOpen: Bool) -> Place? {
+    /// The folded notch's place (`open` false), or the open drawer's; nil where there's no room.
+    static func place(beside window: CGRect, screens: [CGRect], open isOpen: Bool, popped isPopped: Bool = false) -> Place? {
         let area = { (screen: CGRect) -> CGFloat in let both = screen.intersection(window); return both.isNull ? 0 : both.width * both.height }
         guard let screen = screens.filter({ area($0) > 0 }).max(by: { area($0) < area($1) }) ?? screens.first else { return nil }
         let top = min(window.maxY, screen.maxY) - below
         let room = top - max(window.minY + 12, screen.minY)
-        guard room >= shortest else { return nil }
-        let length = min(tab.height, room)
-        // Outside whenever the folded notch fits left of the window, on the window's own screen.
-        let inside = window.minX - tab.width < screen.minX
-        guard isOpen else {
-            return Place(frame: CGRect(x: inside ? window.minX : window.minX - tab.width, y: top - length, width: tab.width, height: length),
-                         inside: inside, flush: true)
+        // Room to the window's left on its own screen (never across on another display).
+        let left = window.minX - screen.minX
+        guard room >= shortest, left >= popped.width else { return nil }
+        if !isOpen {
+            let size = isPopped ? popped : tab
+            // Popped out from its own middle, along the window's edge.
+            let length = min(tab.height, room), grown = isPopped ? (size.height - tab.height) / 2 : 0
+            return Place(frame: CGRect(x: window.minX - size.width, y: top - length - grown, width: size.width, height: length + 2 * grown))
         }
-        let height = max(length, min(open.height, room))
-        if inside { return Place(frame: CGRect(x: window.minX, y: top - height, width: open.width, height: height), inside: true, flush: true) }
-        // Out to the left as far as it can go, and over the window for the rest.
-        let x = max(screen.minX, window.minX - open.width)
-        return Place(frame: CGRect(x: x, y: top - height, width: open.width, height: height), inside: false, flush: x + open.width == window.minX)
+        let width = min(open.width, left)
+        guard width >= narrowest else { return nil }
+        let height = max(min(tab.height, room), min(open.height, room))
+        return Place(frame: CGRect(x: window.minX - width, y: top - height, width: width, height: height))
     }
 }

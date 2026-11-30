@@ -84,9 +84,10 @@ final class Synthetic {
 
     @discardableResult
     func chat(_ guid: String, identifier: String, group: Bool = false, name: String? = nil, handles: [Int64], archived: Bool = false,
-              lastRead: Date? = nil) -> Int64 {
-        let id = insert("INSERT INTO chat (guid, chat_identifier, style, display_name, is_archived, last_read_message_timestamp, service_name) VALUES (?, ?, ?, ?, ?, ?, 'iMessage')",
-                        [guid, identifier, group ? 43 : 45, name, archived ? 1 : 0, lastRead.map(MessagesReader.stamp) ?? 0])
+              lastRead: Date? = nil, properties: [String: Any]? = nil) -> Int64 {
+        let plist = properties.flatMap { try? PropertyListSerialization.data(fromPropertyList: $0, format: .binary, options: 0) }
+        let id = insert("INSERT INTO chat (guid, chat_identifier, style, display_name, is_archived, last_read_message_timestamp, service_name, properties) VALUES (?, ?, ?, ?, ?, ?, 'iMessage', ?)",
+                        [guid, identifier, group ? 43 : 45, name, archived ? 1 : 0, lastRead.map(MessagesReader.stamp) ?? 0, plist])
         for handle in handles { _ = insert("INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (?, ?)", [id, handle]) }
         return id
     }
@@ -95,21 +96,22 @@ final class Synthetic {
     /// macOS 13 and later mostly do).
     @discardableResult
     func message(in chat: Int64, from handle: Int64?, _ text: String?, ago: TimeInterval, read: Bool = true, body: Bool = false,
-                 tapback: Int = 0, itemType: Int = 0) -> Int64 {
+                 tapback: Int = 0, itemType: Int = 0, groupAction: Int = 0) -> Int64 {
         let date = MessagesReader.stamp(now.addingTimeInterval(-ago))
         let blob = body ? text.map { NSArchiver.archivedData(withRootObject: NSAttributedString(string: $0)) } : nil
         let id = insert("""
-            INSERT INTO message (guid, text, attributedBody, handle_id, date, is_from_me, is_read, associated_message_type, item_type, is_finished)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-            """, ["synthetic-\(UUID().uuidString)", body ? nil : text, blob, handle ?? 0, date, handle == nil ? 1 : 0, read || handle == nil ? 1 : 0, tapback, itemType])
+            INSERT INTO message (guid, text, attributedBody, handle_id, date, is_from_me, is_read, associated_message_type, item_type, is_finished, group_action_type)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            """, ["synthetic-\(UUID().uuidString)", body ? nil : text, blob, handle ?? 0, date, handle == nil ? 1 : 0, read || handle == nil ? 1 : 0, tapback, itemType, groupAction])
         _ = insert("INSERT INTO chat_message_join (chat_id, message_id, message_date) VALUES (?, ?, ?)", [chat, id, date])
         return id
     }
 
     @discardableResult
-    func attach(to message: Int64, file: URL, mime: String, uti: String, name: String) -> Int64 {
+    func attach(to message: Int64?, file: URL, mime: String, uti: String, name: String, guid: String? = nil) -> Int64 {
         let id = insert("INSERT INTO attachment (guid, filename, mime_type, uti, transfer_name, transfer_state) VALUES (?, ?, ?, ?, ?, 5)",
-                        ["synthetic-\(UUID().uuidString)", file.path, mime, uti, name])
+                        [guid ?? "synthetic-\(UUID().uuidString)", file.path, mime, uti, name])
+        guard let message else { return id }
         _ = insert("INSERT INTO message_attachment_join (message_id, attachment_id) VALUES (?, ?)", [message, id])
         exec("UPDATE message SET cache_has_attachments = 1, text = '\u{FFFC}' WHERE ROWID = \(message)")
         return id

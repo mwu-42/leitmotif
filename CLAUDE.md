@@ -38,8 +38,9 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
   and the logic with `./test.sh`.
 - **Never run `leitmotif clusters` (or read `clusters.json` or `leitmotif.json`) without a scratch
   `LEITMOTIF_HOME`**: the real ones hold the owner's contacts' names.
-- The notch's Liquid Glass can't be drawn offscreen (`__snapshot notch` shows a plain material in its
-  place); its look on glass is checked on screen only, by the owner.
+- The notch's springs can't be seen offscreen: `__snapshot notch|notch-popped|notch-open|notch-spread` draws
+  each state; how it moves is checked on screen, by the owner. It must never draw over Messages' window
+  (its window's right edge is Messages' left edge).
 - They were called boards before: `leitmotif boards` is still an alias, and leitmotif.json (leitmotif's own)
   keeps them under `boards` on disk, so an older build still reads them. The PC page's /api/state carries
   `boards` too, and its page version, so a page left open across a new build reloads itself.

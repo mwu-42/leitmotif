@@ -118,6 +118,8 @@ struct Newest: Equatable, Sendable {
 
     var row: Int64 = 0
     var chats: [Int64: Times] = [:]
+    /// Each group chat row's photo, as Messages has it (a file): read again when a group's photo changes.
+    var photos: [Int64: String] = [:]
 }
 
 /// Reads Messages' database (`chat.db`). Every call opens it read-only, reads, and closes it.
@@ -138,13 +140,14 @@ struct MessagesReader: Sendable {
         let db = try Database(url)
         struct RowChat {
             var rowid: Int64, guid: String, identifier: String, displayName: String?, isGroup: Bool
-            var handles: [String] = [], unread = 0
+            var handles: [String] = [], unread = 0, properties: Data?
         }
         var rows: [Int64: RowChat] = [:]
-        try db.rows("SELECT ROWID, guid, chat_identifier, display_name, style FROM chat WHERE IFNULL(is_archived, 0) = 0") { row in
+        try db.rows("SELECT ROWID, guid, chat_identifier, display_name, style, properties FROM chat WHERE IFNULL(is_archived, 0) = 0") { row in
             guard let guid = row.text(1), let identifier = row.text(2), !identifier.isEmpty else { return }
             let name = row.text(3).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-            rows[row.int(0)] = RowChat(rowid: row.int(0), guid: guid, identifier: identifier, displayName: name, isGroup: row.int(4) == 43)
+            rows[row.int(0)] = RowChat(rowid: row.int(0), guid: guid, identifier: identifier, displayName: name, isGroup: row.int(4) == 43,
+                                       properties: row.blob(5))
         }
         try db.rows("SELECT chj.chat_id, h.id FROM chat_handle_join chj JOIN handle h ON h.ROWID = chj.handle_id") { row in
             guard let handle = row.text(1) else { return }
@@ -167,6 +170,14 @@ struct MessagesReader: Sendable {
             if !row.isNull(2) { times.incoming = max(times.incoming ?? .min, row.int(2)) }
             newest.chats[row.int(0)] = times
         }
+        // Groups' photos: read whole now and then, and again whenever a group's photo has changed since.
+        var changedPhoto = since == nil
+        if !changedPhoto {
+            try db.rows("SELECT COUNT(*) FROM message WHERE ROWID > ? AND item_type = 3", [from]) { changedPhoto = $0.int(0) > 0 }
+        }
+        if changedPhoto {
+            newest.photos = try groupPhotos(db, groups: rows.values.filter(\.isGroup).map { ($0.rowid, $0.properties) })
+        }
         newest.row = top
         // Unread: from someone else, not read, and after the last message Messages has seen read in the
         // chat (which leaves out old messages left marked unread that Messages itself doesn't count).
@@ -188,6 +199,7 @@ struct MessagesReader: Sendable {
             chat.displayName = chat.displayName ?? row.displayName
             for handle in row.handles where !chat.handles.contains(handle) { chat.handles.append(handle) }
             chat.unread += row.unread
+            if chat.photo == nil, let path = newest.photos[row.rowid] { chat.photo = Self.file(path) }
             chat.changed = max(chat.changed, newest.chats[row.rowid]?.changed.map(Self.date))
             chat.incoming = max(chat.incoming, newest.chats[row.rowid]?.incoming.map(Self.date))
             merged[key] = chat
@@ -198,6 +210,41 @@ struct MessagesReader: Sendable {
             return chat
         }.sorted { ($0.changed ?? .distantPast, $0.id) > ($1.changed ?? .distantPast, $1.id) }
         return (chats, newest)
+    }
+
+    /// Each group's photo, as Messages shows it: the attachment its properties name (`groupPhotoGuid`);
+    /// failing that, the picture its latest "photo changed" event carried (none if a "photo removed" came
+    /// after). Files, as Messages keeps them.
+    private func groupPhotos(_ db: Database, groups: [(Int64, Data?)]) throws(ReadError) -> [Int64: String] {
+        var photos: [Int64: String] = [:]
+        var rest: [Int64] = []
+        for (rowid, properties) in groups {
+            let plist = properties.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+            guard let guid = plist?["groupPhotoGuid"] as? String, !guid.isEmpty else {
+                rest.append(rowid)
+                continue
+            }
+            try db.rows("SELECT filename FROM attachment WHERE guid = ? OR original_guid = ? LIMIT 1", [guid, guid]) { row in
+                if let path = row.text(0), !path.isEmpty { photos[rowid] = path }
+            }
+            if photos[rowid] == nil { rest.append(rowid) }
+        }
+        guard !rest.isEmpty else { return photos }
+        try db.rows("""
+            SELECT cmj.chat_id, m.group_action_type, a.filename
+            FROM message m CROSS JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+            LEFT JOIN message_attachment_join maj ON maj.message_id = m.ROWID LEFT JOIN attachment a ON a.ROWID = maj.attachment_id
+            WHERE m.item_type = 3 AND m.group_action_type IN (1, 2) AND cmj.chat_id IN (\(rest.map(String.init).joined(separator: ",")))
+            ORDER BY m.date, m.ROWID
+            """) { row in
+            if row.int(1) == 1, let path = row.text(2), !path.isEmpty { photos[row.int(0)] = path } else { photos[row.int(0)] = nil }
+        }
+        return photos
+    }
+
+    /// A path as Messages writes it ("~/Library/…"), as a file.
+    static func file(_ path: String) -> URL {
+        URL(fileURLWithPath: path.hasPrefix("~") ? FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst() : path)
     }
 
     /// A chat's messages, oldest first: the newest `limit` rows of them, or those before `before` (a
@@ -285,8 +332,7 @@ struct MessagesReader: Sendable {
             """, [id]) { row in
             guard let path = row.text(0), !path.isEmpty else { return }
             if file == nil {
-                let expanded = path.hasPrefix("~") ? FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst() : path
-                let url = URL(fileURLWithPath: expanded)
+                let url = Self.file(path)
                 file = AttachmentFile(url: url, name: row.text(1) ?? url.lastPathComponent, mime: row.text(2), uti: row.text(3), chats: [],
                                       complete: row.isNull(5) || row.int(5) == 5)
             }

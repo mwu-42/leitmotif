@@ -195,30 +195,29 @@ enum Tests {
         check(!Tailnet.isTailnet([100, 128, 0, 1]) && !Tailnet.isTailnet([192, 168, 1, 2]), "outside it")
         check(Tailnet.isAllowed(.hostPort(host: "127.0.0.1", port: 1)) && !Tailnet.isAllowed(.hostPort(host: "192.168.1.2", port: 1)), "who may connect")
 
-        // The notch on Messages' window: the Mac's notch on its side, outside its left edge near its top.
+        // The notch on Messages' window: the Mac's notch on its side, slim, outside its left edge near its top.
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 875), second = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
         let window = CGRect(x: 400, y: 100, width: 800, height: 600)
         let tab = Notch.place(beside: window, screens: [screen], open: false)
-        check(tab == Notch.Place(frame: CGRect(x: 370, y: 468, width: 30, height: 180), inside: false, flush: true),
-              "the notch, long and outside on the left, near the top: \(String(describing: tab))")
+        check(tab == Notch.Place(frame: CGRect(x: 386, y: 458, width: 14, height: 190)), "the notch, slim and long, outside on the left: \(String(describing: tab))")
+        let popped = Notch.place(beside: window, screens: [screen], open: false, popped: true)
+        check(popped == Notch.Place(frame: CGRect(x: 380, y: 452, width: 20, height: 202)), "popped out from its middle: \(String(describing: popped))")
         let drawer = Notch.place(beside: window, screens: [screen], open: true)
-        check(drawer == Notch.Place(frame: CGRect(x: 100, y: 112, width: 300, height: 536), inside: false, flush: true),
-              "opened leftwards from the same top, meeting the window: \(String(describing: drawer))")
-        let tight = CGRect(x: 120, y: 100, width: 800, height: 600)
-        check(Notch.place(beside: tight, screens: [screen], open: false) == Notch.Place(frame: CGRect(x: 90, y: 468, width: 30, height: 180), inside: false, flush: true),
-              "outside even near the screen's edge")
-        let partly = Notch.place(beside: tight, screens: [screen], open: true)
-        check(partly == Notch.Place(frame: CGRect(x: 0, y: 112, width: 300, height: 536), inside: false, flush: false),
-              "its drawer opening from the notch's outer edge, over the window for the rest")
-        check(partly.map { $0.frame.contains(CGRect(x: 90, y: 468, width: 30, height: 180)) } == true, "still covering where the notch was")
-        let against = CGRect(x: 0, y: 100, width: 800, height: 600)
-        check(Notch.place(beside: against, screens: [screen], open: false)?.inside == true, "inside only for a window against the screen's left edge")
+        check(drawer == Notch.Place(frame: CGRect(x: 100, y: 112, width: 300, height: 536)), "opened leftwards from the same top: \(String(describing: drawer))")
+        check([tab, popped, drawer].allSatisfy { ($0?.frame.maxX ?? .infinity) <= window.minX }, "never over Messages' window")
+        let tight = CGRect(x: 180, y: 100, width: 800, height: 600)
+        check(Notch.place(beside: tight, screens: [screen], open: true)?.frame == CGRect(x: 0, y: 112, width: 180, height: 536),
+              "near the screen's edge, a narrower drawer, still outside")
+        check(Notch.place(beside: CGRect(x: 100, y: 100, width: 800, height: 600), screens: [screen], open: false) != nil
+              && Notch.place(beside: CGRect(x: 100, y: 100, width: 800, height: 600), screens: [screen], open: true) == nil,
+              "with room only for the notch, it doesn't open")
+        check(Notch.place(beside: CGRect(x: 10, y: 100, width: 800, height: 600), screens: [screen], open: false) == nil,
+              "no notch at all for a window against the screen's left edge")
         let neighbour = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
-        check(Notch.place(beside: against, screens: [screen, neighbour], open: false)?.inside == true, "never across on the next display")
-        let short = Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 200), screens: [screen], open: false)
-        check(short?.frame.height == 136, "shorter on a short window")
+        check(Notch.place(beside: CGRect(x: 0, y: 100, width: 800, height: 600), screens: [screen, neighbour], open: false) == nil, "never across on the next display")
+        check(Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 200), screens: [screen], open: false)?.frame.height == 136, "shorter on a short window")
         let straddling = CGRect(x: 1400, y: 300, width: 900, height: 700)
-        check(Notch.place(beside: straddling, screens: [screen, second], open: false)?.frame.maxY == 948, "on the screen holding most of the window")
+        check(Notch.place(beside: straddling, screens: [screen, second], open: false) == nil, "none when the window's own screen has no room to its left")
         check(Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 90), screens: [screen], open: false) == nil, "none on a sliver of a window")
 
         // Parts of an attachment, as a video asks for them.
@@ -385,6 +384,30 @@ enum Tests {
         check(MessagesReader.date(MessagesReader.stamp(world.db.now)).timeIntervalSince(world.db.now) < 0.001, "times round trip")
         check(MessagesReader.date(600_000_000).timeIntervalSinceReferenceDate == 600_000_000, "old-style seconds read as seconds")
 
+        // Groups' photos, as Messages has them: named in the group's properties, or the last "photo changed".
+        let named = world.db.chat("any;+;chat300", identifier: "chat300", group: true, name: "Named photo", handles: [1],
+                                  properties: ["groupPhotoGuid": "at_0_PHOTO"])
+        world.db.message(in: named, from: 1, "hello", ago: 70)
+        let pictured = scratch.appendingPathComponent("group.heic")
+        makeHEIC(at: pictured)
+        world.db.attach(to: nil, file: pictured, mime: "image/heic", uti: "public.heic", name: "group.heic", guid: "at_0_PHOTO")
+        let changed = world.db.chat("any;+;chat400", identifier: "chat400", group: true, name: "Changed photo", handles: [1])
+        world.db.attach(to: world.db.message(in: changed, from: 1, nil, ago: 60, itemType: 3, groupAction: 1), file: pictured, mime: "image/heic",
+                        uti: "public.heic", name: "photo.heic")
+        let removed = world.db.chat("any;+;chat500", identifier: "chat500", group: true, name: "Removed photo", handles: [1])
+        world.db.attach(to: world.db.message(in: removed, from: 1, nil, ago: 60, itemType: 3, groupAction: 1), file: pictured, mime: "image/heic",
+                        uti: "public.heic", name: "photo.heic")
+        world.db.message(in: removed, from: 1, nil, ago: 30, itemType: 3, groupAction: 2)
+        let groups = Dictionary(((try? reader.chats(names: people)) ?? []).map { ($0.name, $0.photo) }, uniquingKeysWith: { a, _ in a })
+        check(groups["Named photo"]??.lastPathComponent == "group.heic", "a group's photo named in its properties")
+        check(groups["Changed photo"]??.lastPathComponent == "group.heic", "a group's photo from its last change")
+        check(groups["Removed photo"].map { $0 == nil } == true && groups["Study group"].map { $0 == nil } == true, "none after it's removed, or never set")
+        let beforePhoto = try? reader.chats(names: people, since: nil)
+        world.db.attach(to: world.db.message(in: world.study, from: 1, nil, ago: 5, itemType: 3, groupAction: 1), file: pictured, mime: "image/heic",
+                        uti: "public.heic", name: "photo.heic")
+        let afterPhoto = try? reader.chats(names: people, since: beforePhoto?.newest)
+        check(afterPhoto?.chats.first { $0.name == "Study group" }?.photo?.lastPathComponent == "group.heic", "a group's new photo seen by a quick read too")
+
         // A chat whose newest messages have nothing to show (an app's balloons): its older ones still come.
         let balloons = world.db.chat("any;-;+15550008888", identifier: "+15550008888", handles: [world.db.handle("+15550008888")])
         world.db.message(in: balloons, from: nil, "the real one", ago: 90_000)
@@ -501,6 +524,14 @@ enum Tests {
         check(kept.count == 1, "a timed-out file's copy is kept (Messages may still send it)")
         let sentBefore = dry.plans.count
         check(await library.send(text: "hi", to: alex) == nil && dry.plans.count == sentBefore + 1, "text from the Mac (dry run)")
+
+        // A group's photo chosen in leitmotif wins over Messages' own, and can be taken away again.
+        let study2 = library.chats[0]
+        check(library.choosePhoto(for: study2.id, from: scratch.appendingPathComponent("photo.heic")), "a photo chosen for a group")
+        check(library.photo(for: study2)?.lastPathComponent == "\(study2.id).png" && library.photoVersion == 1, "and used")
+        check(!library.choosePhoto(for: study2.id, from: home.appendingPathComponent("notes.txt")), "not a picture: refused")
+        library.removeChosenPhoto(for: study2.id)
+        check(library.photo(for: study2) == study2.photo, "and taken away again")
 
         let blocked = Library(storeURL: home.appendingPathComponent("b.json"), snapshotURL: home.appendingPathComponent("b-clusters.json"),
                               chatDB: scratch.appendingPathComponent("nowhere/chat.db"), runner: dry)

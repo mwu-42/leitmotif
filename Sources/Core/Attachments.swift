@@ -43,6 +43,18 @@ enum Attachments {
         return (out as Data, clear ? "image/png" : "image/jpeg")
     }
 
+    /// An image as PNG, turned upright, no bigger than `longest` (a chosen photo).
+    static func png(_ data: Data, longest: Int) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: longest]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
     /// The response for an attachment's file: as it is (the part `range` asks for, at most 8 MB of it, so
     /// a video is never read whole), or converted for the browser. `audio` converts a CAF file to M4A
     /// (the app's is `afconvert`); nil leaves it as it is.

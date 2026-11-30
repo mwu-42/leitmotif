@@ -29,16 +29,21 @@ attachments folder (`~/Library/Messages/Attachments/leitmotif`), which Messages 
 again, so those copies are kept, as Messages' own are.
 
 **On Messages.** While Messages is the app in front, leitmotif's notch sits on the outside of its window's left
-edge, near the top: the Mac's notch turned on its side, long and shallow, its ends curving into the window's edge,
-in Messages' own Liquid Glass, with the number of new messages in your clusters. Point at it and it opens into a
-drawer of your clusters, one under another, each chat a round face with its initials (as Messages shows pinned
-conversations) and a blue count when it has new messages. It folds away when the pointer leaves, or click the
-notch (or the pin) to keep it open. Clicking a face opens the chat in Messages without leaving Messages;
-right-click to reply in leitmotif instead. If there isn't room for the whole drawer to the left of Messages'
-window, it opens from the notch out over the window. Only a window pushed right against the screen's left edge
-puts the notch just inside it. It follows the window as you move it, and goes when you switch to another app.
-It finds Messages' window from the list of windows on screen, which needs no permission. Turn it off in
-Settings, under On Messages.
+edge, near the top: the Mac's notch turned on its side, slim and long, its ends curving into the window's edge,
+in the same colour as Messages and with nothing on it. Point at it and it pops out a little, then springs open
+(on Oyl's own springs) into a drawer of your clusters, stacked one under another, each a pile of its chats'
+faces with a blue dot on any with new messages. Click a cluster and its faces flow out into all its chats, each
+a round face (a group's photo, or initials) with its count; click it again to stack it back. Choosing a chat
+opens it in Messages and folds the notch away. It also folds when the pointer leaves, unless you've pinned it
+open. The drawer never covers any of Messages: with little room to the left of the window it's narrower, with
+too little it doesn't open, and with none (a window against the screen's left edge) there's no notch. It
+follows the window as you move it, and goes when you switch to another app. It finds Messages' window from the
+list of windows on screen, which needs no permission. Turn it off in Settings, under On Messages.
+
+**Group photos.** A group chat shows the photo it has in Messages, which leitmotif reads from Messages' own
+database. You can also choose one in leitmotif, as you would in Messages: right-click the group (in the notch
+or the window) and choose Choose Group Photo…. A photo chosen there wins over Messages' own, and Use Messages'
+Group Photo goes back to it. Chosen photos are kept small, in `~/Library/Application Support/leitmotif/photos`.
 
 **Reading Messages.** Apple has no Messages API, so leitmotif reads Messages' own database
 (`~/Library/Messages/chat.db`), only ever reading it, as BlueBubbles does. It looks at the database every

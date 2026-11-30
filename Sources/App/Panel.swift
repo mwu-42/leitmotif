@@ -1,15 +1,19 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
-/// leitmotif's notch on Messages' window: a small glass tab flush against the window's left edge, near
-/// its top, in Messages' own glass, shown while Messages is the app in front. Pointing at it opens it
-/// into a drawer of the clusters, each a group of round faces as Messages shows pinned conversations;
-/// it folds away again when the pointer leaves (or stays open, once clicked, till it's clicked shut).
-/// Messages' window comes from the window list, whose frames need no permission. A non-activating
-/// panel, so using it leaves Messages in front.
+/// leitmotif's notch on Messages' window: the Mac's notch turned on its side, slim and long, on the outside
+/// of the window's left edge near its top, in Messages' own colour, shown while Messages is the app in
+/// front. Pointing at it pops it out; a moment more opens it, on Oyl's springs, into a drawer of the
+/// clusters, which folds again when the pointer leaves (or stays, once clicked, till it's clicked shut,
+/// or a chat in it is chosen). It never covers any of Messages' window. Messages' window comes from the
+/// window list, whose frames need no permission. A non-activating panel, so using it leaves Messages in
+/// front.
 @MainActor
 final class PanelController {
     static let messages = "com.apple.MobileSMS"
+    /// Room round the notch for its shadow, on the sides away from Messages (clicks pass through it).
+    static let margin: CGFloat = 18
 
     private let library: Library
     private let model: AppModel
@@ -17,15 +21,20 @@ final class PanelController {
     private var panel: NSPanel?
     private var following: Timer?
     private var observers: [Any] = []
-    /// When the pointer left the open drawer (it folds a moment later).
+    /// When the pointer came to the notch (it opens a moment later), and when it left the drawer (it
+    /// folds a moment later).
+    private var pointedAt: Date?
     private var leftAt: Date?
-    /// The frame last asked for (the panel's own reports where an animation has got to).
-    private var target: NSRect?
+    /// The window's spread to the drawer's size (open, or folding): the shape springs inside it.
+    private var spread = false
+    private var last: (tab: Notch.Place, popped: Notch.Place, open: Notch.Place?)?
+    private var shrinking: DispatchWorkItem?
 
     init(library: Library, model: AppModel) {
         self.library = library
         self.model = model
         notch.toggled = { [weak self] in self?.toggle() }
+        notch.chose = { [weak self] in self?.fold() }
     }
 
     func start() {
@@ -39,8 +48,8 @@ final class PanelController {
         update()
     }
 
-    /// Following Messages while it's in front (ten times a second: its window may be dragged, and the
-    /// pointer may come to the tab), and still otherwise.
+    /// Following Messages while it's in front (twenty times a second: its window may be dragged, and the
+    /// pointer may come to the notch), and still otherwise.
     func update() {
         let front = NSWorkspace.shared.frontmostApplication
         guard library.panel, front?.bundleIdentifier == Self.messages, let pid = front?.processIdentifier else {
@@ -50,8 +59,8 @@ final class PanelController {
             return
         }
         if following == nil {
-            let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow(pid) } }
-            timer.tolerance = 0.03
+            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow(pid) } }
+            timer.tolerance = 0.01
             RunLoop.main.add(timer, forMode: .common)
             following = timer
         }
@@ -60,63 +69,111 @@ final class PanelController {
 
     private func hide() {
         panel?.orderOut(nil)
-        target = nil
+        shrinking?.cancel()
         notch.isOpen = false
         notch.stays = false
+        notch.hovering = false
+        notch.expanded = nil
+        spread = false
+        pointedAt = nil
+        leftAt = nil
+        last = nil
+    }
+
+    /// Clicked: open (and stay), pin, or unpin (then it folds once the pointer leaves).
+    private func toggle() {
+        if notch.isOpen { notch.stays.toggle() } else { openUp(stays: true) }
         leftAt = nil
     }
 
-    private func toggle() {
-        if notch.isOpen, notch.stays {
-            // Unpinned: it folds once the pointer leaves, as when it was opened by pointing.
+    private func openUp(stays: Bool = false) {
+        guard let last, last.open != nil else { return }
+        shrinking?.cancel()
+        pointedAt = nil
+        leftAt = nil
+        notch.stays = stays
+        notch.expanded = nil
+        // The window spreads first (the shape still drawn folded), then the shape springs open in it.
+        spread = true
+        layout(last.tab, last.popped, last.open)
+        DispatchQueue.main.async {
+            withAnimation(NotchView.open) {
+                self.notch.isOpen = true
+                self.notch.hovering = false
+            }
+        }
+    }
+
+    /// Folds on its spring, and the window shrinks back once it has.
+    func fold() {
+        guard notch.isOpen else { return }
+        withAnimation(NotchView.close) {
+            notch.isOpen = false
             notch.stays = false
-        } else {
-            notch.stays = true
-            notch.isOpen = true
+            notch.expanded = nil
         }
         leftAt = nil
-        if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier { follow(pid, animated: true) }
+        shrinking?.cancel()
+        let shrink = DispatchWorkItem { [weak self] in
+            guard let self, !self.notch.isOpen, let last = self.last else { return }
+            self.spread = false
+            self.layout(last.tab, last.popped, last.open)
+        }
+        shrinking = shrink
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: shrink)
     }
 
-    private func follow(_ pid: pid_t, animated: Bool = false) {
+    private func follow(_ pid: pid_t) {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return update() }
         guard let window = Self.messagesWindow(pid) else { return hide() }
-        // Within the screens' usable parts (not under a Dock at the side, or the menu bar).
         let screens = NSScreen.screens.map(\.visibleFrame)
-        guard let tab = Notch.place(beside: window, screens: screens, open: false) else { return hide() }
+        guard let tab = Notch.place(beside: window, screens: screens, open: false),
+              let popped = Notch.place(beside: window, screens: screens, open: false, popped: true) else { return hide() }
         let open = Notch.place(beside: window, screens: screens, open: true)
-        // Opened by pointing at the tab; folded a moment after the pointer leaves (unless clicked open).
+        last = (tab, popped, open)
         let pointer = NSEvent.mouseLocation
-        var animate = animated
-        if !notch.isOpen, tab.frame.contains(pointer), open != nil {
-            notch.isOpen = true
-            animate = true
-        } else if notch.isOpen, !notch.stays, let open {
-            if open.frame.insetBy(dx: -10, dy: -10).contains(pointer) || tab.frame.contains(pointer) {
+        let reach = popped.frame.insetBy(dx: -6, dy: -4)
+        if !notch.isOpen {
+            // Pointed at: it pops out at once, and opens if the pointer stays a moment.
+            let over = reach.contains(pointer)
+            if notch.hovering != over { withAnimation(NotchView.pop) { notch.hovering = over } }
+            if over, open != nil {
+                if let pointedAt { if Date().timeIntervalSince(pointedAt) > 0.12 { openUp() } } else { pointedAt = Date() }
+            } else {
+                pointedAt = nil
+            }
+        } else if !notch.stays, let open {
+            if open.frame.insetBy(dx: -10, dy: -10).contains(pointer) || reach.contains(pointer) {
                 leftAt = nil
             } else if let leftAt {
-                if Date().timeIntervalSince(leftAt) > 0.45 {
-                    notch.isOpen = false
-                    self.leftAt = nil
-                    animate = true
-                }
+                if Date().timeIntervalSince(leftAt) > 0.4 { fold() }
             } else {
                 leftAt = Date()
             }
         }
-        let place = notch.isOpen ? (open ?? tab) : tab
-        if notch.inside != place.inside { notch.inside = place.inside }
-        if notch.flush != place.flush { notch.flush = place.flush }
+        if notch.isOpen, open == nil { fold() }
+        layout(tab, popped, open)
+        // Only where the notch is drawn takes clicks; its window's empty corners let them through.
+        let shown = notch.isOpen ? (open?.frame ?? popped.frame) : (notch.hovering ? popped.frame : tab.frame)
+        panel?.ignoresMouseEvents = !shown.insetBy(dx: -2, dy: -2).contains(pointer)
+    }
+
+    /// The window: the folded notch's place, or (spread) the drawer's, with room for the shadow on the
+    /// sides away from Messages (never over it); and where in it the shape is drawn in each state.
+    private func layout(_ tab: Notch.Place, _ popped: Notch.Place, _ open: Notch.Place?) {
+        let biggest = spread ? (open?.frame ?? popped.frame).union(popped.frame) : popped.frame
+        let m = Self.margin
+        let canvas = NSRect(x: biggest.minX - m, y: biggest.minY - m, width: biggest.width + m, height: biggest.height + 2 * m)
+        let inside = { (r: CGRect) in CGRect(x: r.minX - canvas.minX, y: canvas.maxY - r.maxY, width: r.width, height: r.height) }
+        var rects = NotchModel.Rects(tab: inside(tab.frame), pop: inside(popped.frame), open: inside(open?.frame ?? popped.frame))
+        if !spread { rects.open = rects.pop }
         let panel = self.panel ?? make()
-        // Compared with what was last asked for, so a tick doesn't snap an opening drawer to its end and
-        // back; a new place (Messages moved) replaces any animation under way.
-        if target != place.frame {
-            target = place.frame
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = animate ? 0.2 : 0
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().setFrame(place.frame, display: true)
-            } completionHandler: { panel.invalidateShadow() }
+        if notch.rects != rects || panel.frame != canvas {
+            // The window and where the shape is in it change together, so the shape stays put on screen.
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { notch.rects = rects }
+            panel.setFrame(canvas, display: true)
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
@@ -126,7 +183,8 @@ final class PanelController {
                             backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // Its shadow is drawn with it (the window's own wouldn't follow the springing shape).
+        panel.hasShadow = false
         panel.isMovable = false
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -160,34 +218,43 @@ final class PanelController {
     }
 }
 
-/// Whether the notch is open, and which side of it meets Messages' window.
+/// The notch's state: open, kept open, pointed at, which cluster is spread out, and where its shape is
+/// drawn in its window (SwiftUI's coordinates, from the window's top left).
 @MainActor
 final class NotchModel: ObservableObject {
+    struct Rects: Equatable {
+        var tab: CGRect = .zero
+        var pop: CGRect = .zero
+        var open: CGRect = .zero
+    }
+
     @Published var isOpen = false
-    /// Clicked open: stays till it's clicked shut.
+    /// Clicked open: stays till it's clicked shut (or a chat in it is chosen).
     @Published var stays = false
-    /// Inside Messages' window (it's against its screen's left edge): it meets the window on its left.
-    @Published var inside = false
-    /// Meeting the window's edge (ears drawn there); false for a drawer opened over the window.
-    @Published var flush = true
+    @Published var hovering = false
+    /// The cluster spread out to show all its chats (the rest stay stacked).
+    @Published var expanded: String?
+    @Published var rects = Rects()
     var toggled: () -> Void = {}
+    /// A chat was chosen in it: it folds.
+    var chose: () -> Void = {}
 }
 
-/// The Mac's notch on its side: long and shallow, joined to Messages' window along one edge, where its
-/// "ears" curve into the window's edge, and rounded on the side away from it. Without ears (a drawer opened
-/// over the window), a plain rounded card.
+/// The Mac's notch on its side: joined to Messages' window along its right edge, where its "ears" curve
+/// into the window's edge, and rounded on the side away from it. Its curves spring with it.
 struct SideNotch: Shape {
-    var attachedOnRight = true
-    var ears = true
-    var radius: CGFloat = 10
-    var ear: CGFloat = Notch.ear
+    var radius: CGFloat
+    var ear: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(radius, ear) }
+        set { (radius, ear) = (newValue.first, newValue.second) }
+    }
 
     func path(in rect: CGRect) -> Path {
-        guard ears else { return Path(roundedRect: rect, cornerRadius: radius) }
         let w = rect.width, h = rect.height
-        let f = min(ear, h / 4), r = min(radius, (h - 2 * f) / 2, w - f)
+        let f = max(0, min(ear, h / 4, w / 2)), r = max(0, min(radius, (h - 2 * f) / 2, w - f))
         var path = Path()
-        // Drawn joined on the right (x = w), from the top of the joined edge round to its bottom.
         path.move(to: CGPoint(x: w, y: 0))
         path.addQuadCurve(to: CGPoint(x: w - f, y: f), control: CGPoint(x: w, y: f))
         path.addLine(to: CGPoint(x: r, y: f))
@@ -197,96 +264,69 @@ struct SideNotch: Shape {
         path.addLine(to: CGPoint(x: w - f, y: h - f))
         path.addQuadCurve(to: CGPoint(x: w, y: h), control: CGPoint(x: w, y: h - f))
         path.closeSubpath()
-        let mirrored = attachedOnRight ? path : path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0))
-        return mirrored.offsetBy(dx: rect.minX, dy: rect.minY)
+        return path.offsetBy(dx: rect.minX, dy: rect.minY)
     }
 }
 
-/// The notch: the folded tab, or the drawer of clusters, in glass, in the notch's shape.
+/// The notch: folded (empty, in Messages' colour), popped out a little when pointed at, or open into the
+/// drawer of clusters, springing between them as Oyl's notch does.
 struct NotchView: View {
     @ObservedObject var notch: NotchModel
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
-    /// Messages' Liquid Glass (on screen); a plain material when drawn offscreen, where glass can't be.
-    var glass = true
 
-    var shape: SideNotch {
-        SideNotch(attachedOnRight: !notch.inside, ears: notch.flush, radius: notch.isOpen ? 18 : 10)
-    }
-
-    var body: some View {
-        ZStack(alignment: notch.inside ? .topLeading : .topTrailing) {
-            if notch.isOpen {
-                Drawer(notch: notch, model: model, library: library)
-                    .frame(width: Notch.open.width)
-                    .padding(.vertical, notch.flush ? Notch.ear : 0)
-                    .transition(.opacity)
-            } else {
-                Tab(notch: notch, library: library)
-                    .frame(width: Notch.tab.width)
-                    .padding(.vertical, Notch.ear)
-                    .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: notch.inside ? .topLeading : .topTrailing)
-        .clipShape(shape)
-        .modifier(Surface(glass: glass, shape: shape))
-        .animation(.easeOut(duration: 0.15), value: notch.isOpen)
-    }
-
-    struct Surface: ViewModifier {
-        let glass: Bool
-        let shape: SideNotch
-
-        func body(content: Content) -> some View {
-            if glass { content.glassEffect(.regular, in: shape) } else { content.background(.regularMaterial, in: shape) }
-        }
-    }
-}
-
-/// The folded notch: leitmotif's mark, and how many new messages are in the clusters.
-struct Tab: View {
-    @ObservedObject var notch: NotchModel
-    @ObservedObject var library: Library
+    // Oyl's timing (after Atoll): a bouncy pop when pointed at, critically damped springs to open and close.
+    static let pop = Animation.bouncy.speed(1.2)
+    static let open = Animation.spring(response: 0.31, dampingFraction: 1)
+    static let close = Animation.spring(response: 0.45, dampingFraction: 1)
+    /// Messages' own background.
+    static let colour = Color(nsColor: .windowBackgroundColor)
 
     var body: some View {
-        let unread = library.readable ? library.unreadOnClusters : 0
-        VStack(spacing: 6) {
-            // leitmotif's mark, four dots (drawn as shapes, so it looks the same on glass and off it).
-            Grid(horizontalSpacing: 2.5, verticalSpacing: 2.5) {
-                ForEach(0..<2, id: \.self) { _ in
-                    GridRow { ForEach(0..<2, id: \.self) { _ in Circle().fill(Color(nsColor: .secondaryLabelColor)).frame(width: 5.5, height: 5.5) } }
+        let r = notch.isOpen ? notch.rects.open : notch.hovering ? notch.rects.pop : notch.rects.tab
+        let shape = SideNotch(radius: notch.isOpen ? 18 : 7, ear: notch.isOpen ? 12 : Notch.ear)
+        ZStack(alignment: .topLeading) {
+            // The shape and its shadow, unclipped…
+            shape.fill(Self.colour)
+                .shadow(color: .black.opacity(notch.isOpen ? 0.2 : 0.1), radius: notch.isOpen ? 14 : 4, x: -1, y: 2)
+                .frame(width: r.width, height: r.height)
+                .offset(x: r.minX, y: r.minY)
+            // …and the drawer's contents at their full size, shown through the shape as it opens over them.
+            ZStack(alignment: .topTrailing) {
+                if notch.isOpen {
+                    Drawer(notch: notch, model: model, library: library)
+                        .frame(width: notch.rects.open.width, height: notch.rects.open.height)
+                        .transition(.blurReplace.combined(with: .opacity))
                 }
             }
-            if unread > 0 {
-                Text(unread > 99 ? "99+" : "\(unread)")
-                    .font(.system(size: 10, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 18, minHeight: 16)
-                    .background(Capsule().fill(Theme.unread))
-            }
+            .frame(width: r.width, height: r.height, alignment: .topTrailing)
+            .clipShape(shape)
+            .offset(x: r.minX, y: r.minY)
+            .contentShape(shape.offset(x: r.minX, y: r.minY))
+            .onTapGesture { if !notch.isOpen { notch.toggled() } }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture { notch.toggled() }
-        .help(unread > 0 ? "leitmotif: \(unread) new" : "leitmotif")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(unread > 0 ? "leitmotif, \(unread) new" : "leitmotif")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { notch.toggled() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .help(notch.isOpen ? "" : library.unreadOnClusters > 0 && library.readable ? "leitmotif: \(library.unreadOnClusters) new" : "leitmotif")
+        .accessibilityElement(children: notch.isOpen ? .contain : .ignore)
+        .accessibilityLabel(notch.isOpen ? "leitmotif's clusters" : "leitmotif")
+        .accessibilityAddTraits(notch.isOpen ? [] : .isButton)
     }
 }
 
-/// The open notch: each cluster's chats as round faces, as Messages shows pinned conversations.
+/// The open notch: the clusters stacked one under another, each a pile of its chats' faces; clicked, one
+/// spreads out (the others stay stacked) to show all its chats.
 struct Drawer: View {
     @ObservedObject var notch: NotchModel
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
+    @Namespace private var faces
+
+    var columns: Int { max(1, Int((notch.rects.open.width - 28) / 88)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("leitmotif").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.primary.opacity(0.55))
+                Text("leitmotif").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 Spacer()
                 Button { model.showClusters() } label: { Image(systemName: "rectangle.split.3x1") }
                     .help("Show the clusters' window").accessibilityLabel("Show the clusters' window")
@@ -295,110 +335,229 @@ struct Drawer: View {
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
+            .padding(.top, 20)
+            .padding(.bottom, 10)
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !library.readable {
                         Text("leitmotif can't read Messages yet: it needs Full Disk Access.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     if library.store.clusters.isEmpty {
                         Text("No clusters yet. Make one in leitmotif's window.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
-                    ForEach(library.store.clusters) { cluster in ClusterFaces(model: model, library: library, cluster: cluster) }
+                    ForEach(library.store.clusters) { cluster in
+                        ClusterStack(notch: notch, model: model, library: library, cluster: cluster, columns: columns, faces: faces)
+                    }
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 20)
             }
+            .scrollIndicators(.never)
         }
     }
 }
 
-/// One cluster: its name, and its chats as faces, three to a row.
-struct ClusterFaces: View {
+/// A cluster, stacked: its name, its new messages, and its chats as a pile of faces; spread out (when
+/// clicked), all its chats, the pile's faces flowing to their places.
+struct ClusterStack: View {
+    @ObservedObject var notch: NotchModel
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
     let cluster: Cluster
+    let columns: Int
+    let faces: Namespace.ID
+    @Local private var hovering = false
+
+    static let spread = Animation.spring(response: 0.42, dampingFraction: 0.78)
+    static let pile = 4
+
+    var isSpread: Bool { notch.expanded == cluster.id }
 
     var body: some View {
         let chats = library.chats(on: cluster)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
+        let unread = chats.reduce(0) { $0 + $1.unread }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 Text(cluster.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Spacer()
-                let unread = chats.reduce(0) { $0 + $1.unread }
                 if unread > 0 { Count(unread) }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isSpread ? 90 : 0))
             }
-            .padding(.horizontal, 4)
             if chats.isEmpty {
-                Text("No chats in it yet.").font(.system(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 4)
-            }
-            // Plain rows, not a lazy grid (lazy stacks can freeze on macOS 26).
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(stride(from: 0, to: chats.count, by: 3)), id: \.self) { start in
-                    HStack(alignment: .top, spacing: 6) {
-                        ForEach(chats[start..<min(start + 3, chats.count)]) { chat in Face(model: model, chat: chat) }
+                Text("No chats in it yet.").font(.system(size: 11)).foregroundStyle(.secondary)
+            } else if isSpread {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(stride(from: 0, to: chats.count, by: columns)), id: \.self) { start in
+                        HStack(alignment: .top, spacing: 4) {
+                            ForEach(Array(chats[start..<min(start + columns, chats.count)].enumerated()), id: \.element.id) { offset, chat in
+                                Face(notch: notch, model: model, library: library, chat: chat, faces: faces)
+                                    .transition(.scale(scale: 0.6).combined(with: .opacity).animation(Self.spread.delay(Double(start + offset) * 0.025)))
+                            }
+                        }
+                    }
+                }
+            } else {
+                // The pile: the first few faces overlapping, and how many more.
+                HStack(spacing: -12) {
+                    ForEach(Array(chats.prefix(Self.pile).enumerated()), id: \.element.id) { index, chat in
+                        FaceCircle(library: library, chat: chat, size: 34)
+                            .overlay(Circle().strokeBorder(NotchView.colour, lineWidth: 2))
+                            .overlay(alignment: .topTrailing) { if chat.unread > 0 { Circle().fill(Theme.unread).frame(width: 9, height: 9) } }
+                            .matchedGeometryEffect(id: chat.id, in: faces)
+                            .zIndex(Double(Self.pile - index))
+                    }
+                    if chats.count > Self.pile {
+                        Text("+\(chats.count - Self.pile)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 18)
                     }
                 }
             }
         }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(hovering || isSpread ? 0.07 : 0.04)))
+        .scaleEffect(hovering && !isSpread ? 1.015 : 1)
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
+        .onTapGesture {
+            withAnimation(Self.spread) { notch.expanded = isSpread ? nil : cluster.id }
+        }
+        .accessibilityElement(children: isSpread ? .contain : .combine)
+        .accessibilityLabel(cluster.name + (unread > 0 ? ", \(unread) new" : ""))
+        .accessibilityHint(isSpread ? "Shows its chats" : "Spreads out its chats")
     }
 }
 
-/// A chat as a pinned conversation: a round face (the person's initials, or a group's), its new
-/// messages' count on it, and its name below.
+/// A chat as a pinned conversation: its round face (a group's photo, or initials), its new messages'
+/// count on it, and its name below. Choosing it opens it in Messages and folds the notch.
 struct Face: View {
+    @ObservedObject var notch: NotchModel
     @ObservedObject var model: AppModel
+    @ObservedObject var library: Library
     let chat: Chat
+    let faces: Namespace.ID
     @Local private var hovering = false
 
-    static let size: CGFloat = 54
+    static let size: CGFloat = 52
 
     var body: some View {
         VStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
-                Monogram(chat: chat).frame(width: Self.size, height: Self.size)
+                FaceCircle(library: library, chat: chat, size: Self.size)
+                    .matchedGeometryEffect(id: chat.id, in: faces)
                 if chat.unread > 0 {
-                    Count(chat.unread).overlay(Capsule().strokeBorder(.background, lineWidth: 2)).offset(x: 4, y: -2)
+                    Count(chat.unread).overlay(Capsule().strokeBorder(NotchView.colour, lineWidth: 2)).offset(x: 4, y: -2)
                 }
             }
+            .scaleEffect(hovering ? 1.08 : 1)
             Text(chat.name)
                 .font(.system(size: 11, weight: chat.unread > 0 ? .semibold : .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: 80)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .frame(width: 84)
-        .background(RoundedRectangle(cornerRadius: 12).fill(hovering ? Color.primary.opacity(0.07) : .clear))
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture { model.open(chat) }
+        .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
+        .onTapGesture {
+            model.open(chat)
+            notch.chose()
+        }
         .help(chat.unread > 0 ? "\(chat.name): \(chat.unread) new" : chat.name)
         .contextMenu {
-            Button("Open in Messages") { model.open(chat) }
+            Button("Open in Messages") {
+                model.open(chat)
+                notch.chose()
+            }
             Button("Reply in leitmotif…") {
                 model.showClusters()
                 model.sheet = .chat(chat.id)
             }
+            if chat.isGroup { PhotoMenu(model: model, library: library, chat: chat) }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(chat.name + (chat.unread > 0 ? ", \(chat.unread) new" : ""))
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.open(chat) }
+        .accessibilityAction { model.open(chat); notch.chose() }
+    }
+}
+
+/// Choosing a group's photo in leitmotif (as Messages lets you), or going back to Messages' own.
+struct PhotoMenu: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var library: Library
+    let chat: Chat
+
+    var body: some View {
+        Divider()
+        Button("Choose Group Photo…") { model.choosePhoto(for: chat) }
+        if library.chosenPhoto(for: chat.id) != nil {
+            Button(chat.photo == nil ? "Remove Group Photo" : "Use Messages' Group Photo") { library.removeChosenPhoto(for: chat.id) }
+        }
+    }
+}
+
+/// A chat's round face: its photo (chosen in leitmotif, or a group's from Messages), else its initials.
+struct FaceCircle: View {
+    @ObservedObject var library: Library
+    let chat: Chat
+    let size: CGFloat
+    @Local private var image: CGImage?
+
+    var body: some View {
+        let photo = library.photo(for: chat)
+        ZStack {
+            if let image {
+                Image(decorative: image, scale: 2).resizable().scaledToFill()
+            } else {
+                Monogram(chat: chat, size: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: "\(photo?.path ?? "")|\(library.photoVersion)") { image = await Photos.thumbnail(photo) }
+    }
+}
+
+/// Small copies of chats' photos, made off the main thread and kept.
+enum Photos {
+    private static let kept = NSCache<NSString, CGImageBox>()
+
+    final class CGImageBox: @unchecked Sendable {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    static func thumbnail(_ url: URL?) async -> CGImage? {
+        guard let url else { return nil }
+        let stamp = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let key = "\(url.path)|\(stamp)" as NSString
+        if let box = kept.object(forKey: key) { return box.image }
+        let box = await Task.detached(priority: .utility) { () -> CGImageBox? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                             kCGImageSourceCreateThumbnailWithTransform: true,
+                                                                             kCGImageSourceThumbnailMaxPixelSize: 160] as CFDictionary) else { return nil }
+            return CGImageBox(image)
+        }.value
+        if let box { kept.setObject(box, forKey: key) }
+        return box?.image
     }
 }
 
 /// Messages' face for someone without a picture: their initials, white on grey.
 struct Monogram: View {
     let chat: Chat
+    var size: CGFloat = 52
 
     /// Name endings that aren't a family name.
-    static let suffixes: Set<String> = ["jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "phd", "md", "esq", "esq."]
+    static let suffixes: Set<String> = ["jr", "sr", "ii", "iii", "iv", "phd", "md", "esq"]
 
     var initials: String? {
         var words = chat.name.split(separator: " ").filter { $0.first?.isLetter == true }
-        while words.count > 1, let last = words.last, Self.suffixes.contains(last.lowercased().trimmingCharacters(in: .punctuationCharacters)) || Self.suffixes.contains(last.lowercased()) {
+        while words.count > 1, let last = words.last, Self.suffixes.contains(last.lowercased().trimmingCharacters(in: .punctuationCharacters)) {
             words.removeLast()
         }
         guard let first = words.first?.first else { return nil }
@@ -411,9 +570,9 @@ struct Monogram: View {
             Circle().fill(LinearGradient(colors: [Color(red: 0.66, green: 0.68, blue: 0.72), Color(red: 0.52, green: 0.54, blue: 0.58)],
                                          startPoint: .top, endPoint: .bottom))
             if let initials, !(chat.isGroup && chat.displayName == nil) {
-                Text(initials).font(.system(size: 20, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                Text(initials).font(.system(size: size * 0.38, weight: .semibold, design: .rounded)).foregroundStyle(.white)
             } else {
-                Image(systemName: chat.isGroup ? "person.2.fill" : "person.fill").font(.system(size: 20)).foregroundStyle(.white.opacity(0.95))
+                Image(systemName: chat.isGroup ? "person.2.fill" : "person.fill").font(.system(size: size * 0.38)).foregroundStyle(.white.opacity(0.95))
             }
         }
     }

@@ -259,6 +259,41 @@ final class Library: ObservableObject, WebBackend {
         return trimmed.isEmpty ? fallback : String(trimmed.prefix(60))
     }
 
+    // MARK: Photos
+
+    /// Photos the owner chose in leitmotif (a group's, as Messages lets one be set), in leitmotif's folder:
+    /// `photos/<chat id>.png`. They win over Messages' own.
+    var photosFolder: URL { storeURL.deletingLastPathComponent().appendingPathComponent("photos", isDirectory: true) }
+    /// Changes when a chosen photo does (so faces draw again).
+    @Published private(set) var photoVersion = 0
+
+    func chosenPhoto(for chat: String) -> URL? {
+        let url = photosFolder.appendingPathComponent(chat + ".png")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// A chat's photo: the owner's choice in leitmotif, else Messages' own for a group.
+    func photo(for chat: Chat) -> URL? { chosenPhoto(for: chat.id) ?? chat.photo }
+
+    /// The picture at `source` as a chat's photo, made small (512 pt at most). False if it isn't a picture.
+    @discardableResult
+    func choosePhoto(for chat: String, from source: URL) -> Bool {
+        guard let data = try? Data(contentsOf: source), let png = Attachments.png(data, longest: 512) else { return false }
+        do {
+            try Files.write(png, to: photosFolder.appendingPathComponent(chat + ".png"))
+        } catch {
+            Self.log.error("Couldn't keep a chosen photo: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+        photoVersion += 1
+        return true
+    }
+
+    func removeChosenPhoto(for chat: String) {
+        try? FileManager.default.removeItem(at: photosFolder.appendingPathComponent(chat + ".png"))
+        photoVersion += 1
+    }
+
     // MARK: Opening in Messages
 
     /// Where Messages opens a chat: at its newest message, or (with none yet) a person's own chat.

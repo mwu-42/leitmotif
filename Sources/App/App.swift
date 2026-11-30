@@ -175,6 +175,16 @@ final class AppModel: ObservableObject {
         return Names(people)
     }
 
+    /// A group's photo chosen in leitmotif, from a picture on this Mac (as Messages lets one be set).
+    func choosePhoto(for chat: Chat) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a photo for “\(chat.name)”"
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if !library.choosePhoto(for: chat.id, from: url) { NSSound.beep() }
+    }
+
     /// Opens the chat in Messages: at its newest message.
     func open(_ chat: Chat) {
         Task {
