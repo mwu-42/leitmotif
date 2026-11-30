@@ -45,8 +45,8 @@ switches off in Privacy & Security. Files it sent are in `~/Library/Messages/Att
   Messages, and Reply here answers from leitmotif (text and files).
 - **Over Messages' list:** the clusters' window opens over Messages' own list of chats, as its sidebar, and
   follows Messages' window; closing it shows Messages' list again (a setting turns this off).
-- **The notch** on Messages' window opens into the clusters as piles of faces (group photos from Messages,
-  or chosen in leitmotif). It never covers Messages.
+- **The notch** on Messages' window, tucked away till the pointer comes near, opens into the clusters as piles
+  of faces (group photos from Messages, or chosen in leitmotif). It never covers Messages.
 - **The PC page** shows the same clusters, reads chats with their photos and videos, and sends.
 - **For Oyl** (an optional companion app): `clusters.json` and `leitmotif clusters --json`; see
   `docs/oyl-integration.md` and `docs/oyl-changes.md`.

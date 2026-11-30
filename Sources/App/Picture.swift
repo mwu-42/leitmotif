@@ -48,6 +48,7 @@ enum Picture {
                 notch.rects = NotchModel.Rects(tab: flip(tab.frame), pop: flip(popped.frame), open: flip(open.frame))
                 notch.isOpen = mode == "notch-open" || mode == "notch-spread"
                 notch.hovering = mode == "notch-popped"
+                notch.near = true
                 if mode == "notch-spread" {
                     notch.expanded = library.store.clusters.last?.id
                 }

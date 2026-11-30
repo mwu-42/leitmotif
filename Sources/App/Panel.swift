@@ -4,7 +4,7 @@ import SwiftUI
 
 /// leitmotif's notch on Messages' window: the Mac's notch turned on its side, slim and long, on the outside
 /// of the window's left edge near its top, in Messages' own colour, shown while Messages is the app in
-/// front. Pointing at it pops it out; a moment more opens it, on Oyl's springs, into a drawer of the
+/// front and the pointer comes near it (tucked into the window's edge otherwise). Pointing at it pops it out; a moment more opens it, on Oyl's springs, into a drawer of the
 /// clusters, which folds again when the pointer leaves (or stays, once clicked, till it's clicked shut,
 /// or a chat in it is chosen). It never covers any of Messages' window. Messages' window comes from the
 /// window list, whose frames need no permission. A non-activating panel, so using it leaves Messages in
@@ -76,6 +76,7 @@ final class PanelController {
         notch.isOpen = false
         notch.stays = false
         notch.hovering = false
+        notch.near = false
         notch.expanded = nil
         notch.closedSubs = []
         spread = false
@@ -138,6 +139,11 @@ final class PanelController {
         last = (tab, popped, open)
         let pointer = NSEvent.mouseLocation
         let reach = popped.frame.insetBy(dx: -6, dy: -4)
+        // Near it: out from Messages' edge; mostly to its outside, only a little into Messages' window.
+        let near = NSRect(x: popped.frame.minX - 56, y: popped.frame.minY - 40, width: popped.frame.width + 68, height: popped.frame.height + 80)
+            .contains(pointer)
+        // Out on its bouncy pop; tucked away without overshoot (it would draw narrower than nothing).
+        if notch.near != near { withAnimation(near ? NotchView.pop : NotchView.close) { notch.near = near } }
         if !notch.isOpen {
             // Pointed at: it pops out at once, and opens if the pointer stays a moment.
             let over = reach.contains(pointer)
@@ -159,7 +165,7 @@ final class PanelController {
         if notch.isOpen, open == nil { fold() }
         layout(tab, popped, open)
         // Only where the notch is drawn takes clicks; its window's empty corners let them through.
-        let shown = notch.isOpen ? (open?.frame ?? popped.frame) : (notch.hovering ? popped.frame : tab.frame)
+        let shown = notch.isOpen ? (open?.frame ?? popped.frame) : notch.hovering ? popped.frame : near ? tab.frame : .zero
         let ignores = !shown.insetBy(dx: -2, dy: -2).contains(pointer)
         if panel?.ignoresMouseEvents != ignores { panel?.ignoresMouseEvents = ignores }
     }
@@ -240,6 +246,8 @@ final class NotchModel: ObservableObject {
     /// Clicked open: stays till it's clicked shut (or a chat in it is chosen).
     @Published var stays = false
     @Published var hovering = false
+    /// The pointer is near: the folded notch is out (it's tucked into Messages' edge otherwise).
+    @Published var near = false
     /// The cluster spread out to show all its chats (the rest stay stacked); its sub-clusters show open,
     /// but for those closed.
     @Published var expanded: String?
@@ -278,7 +286,7 @@ struct SideNotch: Shape {
     }
 }
 
-/// The notch: folded (empty, in Messages' colour), popped out a little when pointed at, or open into the
+/// The notch: tucked into Messages' edge, folded (empty, in Messages' colour), popped out a little when pointed at, or open into the
 /// drawer of clusters, springing between them as Oyl's notch does.
 struct NotchView: View {
     @ObservedObject var notch: NotchModel
@@ -293,7 +301,9 @@ struct NotchView: View {
     static let colour = Color(nsColor: .windowBackgroundColor)
 
     var body: some View {
-        let r = notch.isOpen ? notch.rects.open : notch.hovering ? notch.rects.pop : notch.rects.tab
+        let tab = notch.rects.tab
+        let r = notch.isOpen ? notch.rects.open : notch.hovering ? notch.rects.pop
+            : notch.near ? tab : CGRect(x: tab.maxX, y: tab.minY, width: 0, height: tab.height)
         let shape = SideNotch(radius: notch.isOpen ? 18 : 7, ear: notch.isOpen ? 12 : Notch.ear)
         ZStack(alignment: .topLeading) {
             // The shape and its shadow, unclipped…
