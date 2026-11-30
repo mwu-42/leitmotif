@@ -149,7 +149,7 @@ final class PanelController {
             if open.frame.insetBy(dx: -10, dy: -10).contains(pointer) || reach.contains(pointer) {
                 leftAt = nil
             } else if let leftAt {
-                if Date().timeIntervalSince(leftAt) > 0.4 { fold() }
+                if Date().timeIntervalSince(leftAt) > 0.25 { fold() }
             } else {
                 leftAt = Date()
             }
@@ -283,7 +283,7 @@ struct NotchView: View {
     // Oyl's timing (after Atoll): a bouncy pop when pointed at, critically damped springs to open and close.
     static let pop = Animation.bouncy.speed(1.2)
     static let open = Animation.spring(response: 0.31, dampingFraction: 1)
-    static let close = Animation.spring(response: 0.45, dampingFraction: 1)
+    static let close = Animation.spring(response: 0.38, dampingFraction: 1)
     /// Messages' own background.
     static let colour = Color(nsColor: .windowBackgroundColor)
 

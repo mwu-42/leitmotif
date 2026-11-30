@@ -18,6 +18,9 @@ git clone <this repository> ~/leitmotif && cd ~/leitmotif
                    # (./build.sh --replace if leitmotif is already running: it quits and reopens it)
 ```
 
+- **Leave out what isn't wanted:** most people need neither the PC page nor the Oyl snapshot. Ask, then
+  build with `./build.sh --without pc,oyl` (or `--without pc`, `--without oyl`). That code isn't in the app at all:
+  no web server, no `clusters.json`. The choice is remembered for later builds (`--without none` undoes it).
 - The first build makes a local signing certificate in its own keychain
   (`~/Library/Keychains/leitmotif-signing.keychain-db`), so macOS keeps leitmotif's permissions across rebuilds.
 - **Ask the person before opening leitmotif the first time**, then `open ~/Applications/leitmotif.app`.

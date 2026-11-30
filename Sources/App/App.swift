@@ -18,8 +18,12 @@ enum LeitmotifApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let library = Library(runner: Osascript())
+    #if !LEITMOTIF_NO_PC
     lazy var web = WebController(library: library)
     lazy var model = AppModel(library: library, web: web)
+    #else
+    lazy var model = AppModel(library: library)
+    #endif
     lazy var panel = PanelController(library: library, model: model)
     private var window: NSWindow?
     private var tick: Timer?
@@ -48,7 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         model.start(then: startTicking)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { startTicking() }
+        #if !LEITMOTIF_NO_PC
         web.start()
+        #endif
         panel.start()
         showWindow()
     }
@@ -100,8 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 @MainActor
 final class AppModel: ObservableObject {
     let library: Library
+    #if !LEITMOTIF_NO_PC
     /// The PC page (none when drawing the window offscreen).
     let web: WebController?
+    #endif
     @Published var contacts: CNAuthorizationStatus
     @Published var sheet: Sheet?
     @Published var renaming: String?
@@ -125,11 +133,18 @@ final class AppModel: ObservableObject {
 
     private var observers: [Any] = []
 
+    #if !LEITMOTIF_NO_PC
     init(library: Library, web: WebController? = nil, contacts: CNAuthorizationStatus = CNContactStore.authorizationStatus(for: .contacts)) {
         self.library = library
         self.web = web
         self.contacts = contacts
     }
+    #else
+    init(library: Library, contacts: CNAuthorizationStatus = CNContactStore.authorizationStatus(for: .contacts)) {
+        self.library = library
+        self.contacts = contacts
+    }
+    #endif
 
     func start(then: @escaping () -> Void = {}) {
         loadNames(then: then)

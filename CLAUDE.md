@@ -58,6 +58,12 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
     (the PC page), `Attachments.swift`.
 - `Sources/App`: the window (`Views.swift`), the reply sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`), the PC page's server (`WebController.swift`), `App.swift`, `Osascript.swift` (the real runner), `Picture.swift` and `WebPicture.swift` (offscreen pictures).
 - `Sources/CLI`: `leitmotif clusters [--json]`.
+- `Sources/PC` and `Sources/App/PC`: the PC page (its server, routes, page, attachments for the browser, the
+  library as its backend; its controller and offscreen picture). `./build.sh --without pc` leaves both folders
+  out and sets `LEITMOTIF_NO_PC` (guarding the few places the app reaches the PC page); `--without oyl` sets
+  `LEITMOTIF_NO_OYL` (no clusters.json written; the command says so). The choice is kept in `.leitmotif-build`
+  (not committed). `./test.sh` always builds everything. After touching any of it, compile all four
+  variants (full, no pc, no oyl, neither).
 - `Tests/`: `Synthetic.swift` makes the made-up `chat.db`; `Tests.swift` holds the checks.
 
 ## Rules

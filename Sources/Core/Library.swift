@@ -11,7 +11,7 @@ enum ReadState: Equatable, Sendable {
 /// whenever it changes), sending, and what the PC page and Oyl see. The app's window and panel show it;
 /// the tests drive it on a synthetic database.
 @MainActor
-final class Library: ObservableObject, WebBackend {
+final class Library: ObservableObject {
     @Published private(set) var store: StoreFile
     /// Every chat, the most recently active first.
     @Published private(set) var chats: [Chat] = []
@@ -75,7 +75,9 @@ final class Library: ObservableObject, WebBackend {
     /// read wrongly, only once it's changed.
     func refresh(force: Bool = false) {
         // A snapshot that couldn't be written is tried again each time.
+        #if !LEITMOTIF_NO_OYL
         if written == nil { writeSnapshot() }
+        #endif
         let now = MessagesReader.signature(of: reader.url)
         // The whole read every ten minutes happens on time, whether or not Messages has changed.
         let wholeDue = state == .readable && Date().timeIntervalSince(wholeRead) >= 600
@@ -150,6 +152,8 @@ final class Library: ObservableObject, WebBackend {
     private func writeSnapshot() {
         let made = Snapshot.make(clusters: store.clusters, chats: byID, readable: readable, now: Date())
         if !made.sameContents(as: snapshot) { snapshot = made }
+        // Built without the snapshot file (--without oyl), it's kept in memory only (the PC page shows it).
+        #if !LEITMOTIF_NO_OYL
         // Written when it differs from what's on disk, and tried again next time if writing failed.
         if let written, written.sameContents(as: made), FileManager.default.fileExists(atPath: snapshotURL.path) { return }
         do {
@@ -159,6 +163,7 @@ final class Library: ObservableObject, WebBackend {
             written = nil
             Self.log.error("Couldn't write the clusters' snapshot: \(error.localizedDescription, privacy: .public)")
         }
+        #endif
     }
 
     // MARK: Clusters
@@ -422,9 +427,7 @@ final class Library: ObservableObject, WebBackend {
         return error
     }
 
-    // MARK: The PC page
-
-    func clusterChat(_ id: String) -> Chat? { isOnACluster(id) ? byID[id] : nil }
+    // MARK: Reading a chat (the reply sheet, the PC page)
 
     func messages(of chat: Chat, before: String?) async -> (messages: [MessageItem], more: Bool, cursor: String?)? {
         let reader = self.reader, names = self.names
@@ -433,15 +436,4 @@ final class Library: ObservableObject, WebBackend {
 
     /// Converts a voice message for the browser (the app sets this: it runs `afconvert`).
     var audioConverter: (@Sendable (URL) -> Data?)?
-
-    func attachment(_ id: Int64, range: String?) async -> WebResponse {
-        let reader = self.reader
-        let allowed = Set(store.clusters.flatMap(\.allChats).compactMap { byID[$0] }.flatMap(\.rowids))
-        let convert = audioConverter
-        return await Task.detached { () -> WebResponse in
-            guard let file = try? reader.attachment(id) else { return .text(404, "No such attachment") }
-            guard !file.chats.isDisjoint(with: allowed) else { return .text(404, "No such attachment") }
-            return Attachments.response(for: file, range: range, audio: convert)
-        }.value
-    }
 }

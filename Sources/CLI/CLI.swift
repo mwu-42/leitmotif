@@ -19,6 +19,10 @@ enum CLI {
         switch arguments.first {
         // "boards" is what they were called before (kept for a while: docs/oyl-changes.md, entry 3).
         case "clusters", "boards":
+            #if LEITMOTIF_NO_OYL
+            FileHandle.standardError.write(Data("leitmotif: built without the clusters' snapshot (./build.sh --without oyl), so there's nothing to print\n".utf8))
+            return 1
+            #else
             guard let data = try? Data(contentsOf: Paths.snapshot) else {
                 FileHandle.standardError.write(Data("leitmotif: no clusters yet (open leitmotif once, and it writes them)\n".utf8))
                 return 1
@@ -34,6 +38,7 @@ enum CLI {
             }
             print(describe(snapshot), terminator: "")
             return 0
+            #endif
         case "help", "--help", "-h":
             print(usage, terminator: "")
             return 0

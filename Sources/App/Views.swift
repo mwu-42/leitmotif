@@ -169,7 +169,7 @@ struct ClusterColumn: View {
             ScrollView(.vertical) {
                 VStack(spacing: 1) {
                     ForEach(library.chats(on: cluster, sub: nil)) { chat in ChatRow(model: model, library: library, chat: chat, cluster: cluster, sub: nil) }
-                    ForEach(cluster.subclusters) { sub in SubclusterSection(model: model, library: library, cluster: cluster, sub: sub) }
+                    ForEach(cluster.subclusters) { sub in SubclusterSection(model: model, library: library, cluster: cluster, sub: sub, column: $dropping) }
                     if chats.isEmpty, cluster.subclusters.isEmpty {
                         Text(cluster.chats.isEmpty ? "No chats in this cluster yet." : library.readable ? "Its chats are gone from Messages." : "Its chats show once leitmotif can read Messages.")
                             .font(.system(size: 12)).foregroundStyle(.secondary).padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -256,6 +256,8 @@ struct SubclusterSection: View {
     @ObservedObject var library: Library
     let cluster: Cluster
     let sub: Subcluster
+    /// Its column lit too while something's over it (a cluster dropped here takes the column's place).
+    @Binding var column: Bool
     @Local private var draft = ""
     @Local private var dropping = false
     @FocusState private var naming: Bool
@@ -309,7 +311,10 @@ struct SubclusterSection: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(dropping ? Color.accentColor.opacity(0.12) : .clear))
         .dropDestination(for: String.self) { items, _ in
             Drop.take(items, into: cluster, at: library.store.clusters.firstIndex { $0.id == cluster.id } ?? 0, sub: sub.id, library: library)
-        } isTargeted: { dropping = $0 }
+        } isTargeted: {
+            dropping = $0
+            column = $0
+        }
         .onAppear { if model.renaming == sub.id { start() } }
         .onChange(of: model.renaming) { _, now in if now == sub.id { start() } }
     }
@@ -345,7 +350,9 @@ enum Drop {
             }
             if item.hasPrefix(Self.sub) {
                 let parts = item.dropFirst(Self.sub.count).split(separator: "|").map(String.init)
-                guard parts.count == 2, parts[1] != sub, library.store.clusters.contains(where: { $0.id == parts[0] && $0.subclusters.contains { $0.id == parts[1] } })
+                // Not onto itself, nor onto its own cluster's column (it's already there).
+                guard parts.count == 2, parts[1] != sub, !(sub == nil && parts[0] == cluster.id),
+                      library.store.clusters.contains(where: { $0.id == parts[0] && $0.subclusters.contains { $0.id == parts[1] } })
                 else { continue }
                 library.move(sub: parts[1], from: parts[0], to: cluster.id, at: sub.flatMap { s in cluster.subclusters.firstIndex { $0.id == s } })
                 moved = true
@@ -721,7 +728,9 @@ struct SettingsView: View {
                     Button("Allow…") { MessagesSidebar.ask() }
                 }
             }
+            #if !LEITMOTIF_NO_PC
             if let web = model.web { PCSection(web: web) }
+            #endif
             Spacer(minLength: 0)
         }
         .padding(18)
@@ -729,6 +738,7 @@ struct SettingsView: View {
         .frame(minHeight: 300)
     }
 
+    #if !LEITMOTIF_NO_PC
     /// Serving the clusters to the owner's PC, over their tailnet.
     struct PCSection: View {
         @ObservedObject var web: WebController
@@ -788,6 +798,8 @@ struct SettingsView: View {
             }
         }
     }
+
+    #endif
 
     struct Section<Content: View>: View {
         let title: String

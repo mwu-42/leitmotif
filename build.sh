@@ -3,11 +3,33 @@
 # built), installs it in ~/Applications and links the `leitmotif` command into ~/.local/bin.
 # Usage: ./build.sh               build and install (but not over a running leitmotif)
 #        ./build.sh --replace     build and install over a running leitmotif: it's quit, then reopened
-#                                 behind your work (agents: only when the owner asks)
+#                                 behind your work
 #        ./build.sh --no-install  just build build/leitmotif.app
+#        ./build.sh --without pc|oyl|pc,oyl   leave parts out of the app altogether: the PC page (its web
+#                                 server), or the clusters' snapshot for Oyl (its file and command).
+#                                 Remembered for later builds (in .leitmotif-build); --without none puts
+#                                 everything back.
 # It never opens leitmotif on its own: the first launch is the owner's.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+install=yes
+replace=no
+without=$(cat .leitmotif-build 2>/dev/null || true)
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-install) install=no ;;
+        --replace) replace=yes ;;
+        --without) shift; without="${1:-}"; [[ "$without" == "none" ]] && without=""; printf '%s' "$without" > .leitmotif-build ;;
+        *) echo "build.sh: what's $1? (see the top of build.sh)" >&2; exit 2 ;;
+    esac
+    shift
+done
+flags=()
+sources=$(find Sources -name '*.swift' | sort)
+case ",$without," in *,pc,*) flags+=(-D LEITMOTIF_NO_PC); sources=$(echo "$sources" | grep -v -E '^Sources/(App/)?PC/') ;; esac
+case ",$without," in *,oyl,*) flags+=(-D LEITMOTIF_NO_OYL) ;; esac
+[[ -n "$without" ]] && echo "Building without: $without"
 
 APP=build/leitmotif.app
 INSTALLED="$HOME/Applications/leitmotif.app"
@@ -15,10 +37,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
 
-# shellcheck disable=SC2046
+# shellcheck disable=SC2086
 swiftc -O -swift-version 5 -parse-as-library \
-    -target "$(uname -m)-apple-macos26.0" \
-    $(find Sources -name '*.swift' | sort) \
+    -target "$(uname -m)-apple-macos26.0" ${flags[@]+"${flags[@]}"} \
+    $sources \
     -o "$APP/Contents/MacOS/leitmotif"
 
 # Signed with a fixed local certificate rather than ad hoc, so macOS keeps leitmotif's permissions
@@ -70,11 +92,11 @@ security list-keychains -d user -s $searchList
 [[ $status -eq 0 ]] || exit "$status"
 echo "Built $APP"
 
-[[ "${1:-}" == "--no-install" ]] && exit 0
+[[ $install == no ]] && exit 0
 
 # The app (not a command-line leitmotif, which runs with a subcommand).
 running=0
-if pgrep -f 'leitmotif\.app/Contents/MacOS/leitmotif$' >/dev/null && [[ "${1:-}" != "--replace" ]]; then
+if pgrep -f 'leitmotif\.app/Contents/MacOS/leitmotif$' >/dev/null && [[ $replace == no ]]; then
     echo "leitmotif is running, so it's left as it is: built $APP only. ./build.sh --replace quits it and installs this."
     exit 0
 fi

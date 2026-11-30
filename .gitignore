@@ -10,3 +10,5 @@ build/
 *.vcf
 *.abbu
 export*/
+# Which parts this Mac's builds leave out (./build.sh --without …).
+.leitmotif-build
