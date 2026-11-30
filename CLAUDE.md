@@ -98,7 +98,8 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
 - Scan each diff for secrets before committing: tailnet addresses (`100.64.0.0/10`), `ts.net`
   names, `@` addresses, codes and keys.
 - In replies to the owner, put 📦 after a commit, with its short hash.
-- Keep `README.md` in plain words, one paragraph per feature, saying what it does now.
+- Keep `README.md` short: an install guide for agents first, then a few lines on what it does (the owner's
+  wish, 2026-11-30). How things work in detail belongs in code comments and here, not there.
 
 ## Oyl
 
