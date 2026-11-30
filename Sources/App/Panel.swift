@@ -482,10 +482,12 @@ struct Face: View {
                 }
             }
             .scaleEffect(hovering ? 1.08 : 1)
+            // Wrapped, not cut short: a group's name is often long.
             Text(chat.name)
                 .font(.system(size: 10, weight: chat.unread > 0 ? .semibold : .regular))
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .lineLimit(chat.isGroup ? nil : 3)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(width: Self.cell - 4)
         }
         .padding(.vertical, 3)

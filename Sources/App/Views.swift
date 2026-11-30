@@ -374,13 +374,15 @@ struct ChatRow: View {
         HStack(spacing: 8) {
             Circle().fill(chat.unread > 0 ? Theme.unread : .clear).frame(width: 8, height: 8)
             FaceCircle(library: library, chat: chat, size: 20)
-            Text(chat.name).font(.system(size: 13, weight: chat.unread > 0 ? .semibold : .regular)).lineLimit(1).truncationMode(.tail)
+            Text(chat.name).font(.system(size: 13, weight: chat.unread > 0 ? .semibold : .regular))
+                .lineLimit(chat.isGroup ? nil : 1).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if chat.unread > 0 { Count(chat.unread) }
             else if let changed = chat.changed { Text(When.short(changed)).font(.system(size: 11)).foregroundStyle(.secondary) }
         }
         .padding(.horizontal, 8)
-        .frame(height: 30)
+        .frame(minHeight: 30)
+        .padding(.vertical, chat.isGroup ? 2 : 0)
         .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.primary.opacity(0.06) : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

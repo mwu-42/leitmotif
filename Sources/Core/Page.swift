@@ -45,6 +45,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .cluster li button.open { background: var(--accent); color: #fff; }
 .cluster li button.open .when { color: #ffffffcc; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+.name.group { white-space: normal; overflow-wrap: anywhere; }
 .cluster li.sub { color: var(--dim); font-size: 11px; font-weight: 600; padding: 10px 8px 2px; }
 .cluster li.in button { padding-left: 20px; }
 .unread .dot { background: var(--dot); }
@@ -219,7 +220,7 @@ function chatItem(chat, inSub) {
   const item = el("li", inSub ? "in" : "");
   const button = el("button", (chat.unread ? "unread" : "") + (state.open && state.open.id === chat.id ? " open" : ""));
   button.type = "button";
-  button.append(el("span", "dot"), el("span", "name", chat.name));
+  button.append(el("span", "dot"), el("span", chat.group ? "name group" : "name", chat.name));
   if (chat.unread) button.append(el("span", "badge", String(chat.unread)));
   else button.append(el("span", "when", when(chat.changed)));
   button.setAttribute("aria-label", chat.name + (chat.unread ? ", " + chat.unread + " new" : ""));
