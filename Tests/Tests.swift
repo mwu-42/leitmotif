@@ -158,6 +158,11 @@ enum Tests {
         try? Data(#"{"leitmotif": 1, "salt": "abc", "boards": [{"id": "b1", "name": "School", "chats": ["c1"]}]}"#.utf8)
             .write(to: named.appendingPathComponent("leitmotif.json"))
         check(StoreFile.loadOrCreate(at: named.appendingPathComponent("leitmotif.json")).clusters.first?.name == "School", "a store's boards become its clusters")
+        try? StoreFile.loadOrCreate(at: named.appendingPathComponent("leitmotif.json")).save(to: named.appendingPathComponent("again.json"))
+        let onDisk = (try? String(contentsOf: named.appendingPathComponent("again.json"), encoding: .utf8)) ?? ""
+        check(onDisk.contains("\"boards\"") && !onDisk.contains("\"clusters\""), "kept on disk under its old name (an older leitmotif still reads it)")
+        try? Data(#"{"leitmotif": 1, "salt": "abc", "clusters": [{"id": "b2", "name": "Work", "chats": []}]}"#.utf8).write(to: named.appendingPathComponent("new.json"))
+        check(StoreFile.load(from: named.appendingPathComponent("new.json"))?.clusters.first?.name == "Work", "and read under its new one too")
         try? Data(#"{"leitmotif": 1, "updated": 0, "readable": true, "boards": []}"#.utf8).write(to: named.appendingPathComponent("boards.json"))
         try? Data(#"{"someone": "else's"}"#.utf8).write(to: named.appendingPathComponent("other.json"))
         _ = Library(storeURL: named.appendingPathComponent("leitmotif.json"), snapshotURL: named.appendingPathComponent("clusters.json"),
@@ -199,7 +204,11 @@ enum Tests {
         check(drawer == Notch.Place(frame: CGRect(x: 100, y: 112, width: 300, height: 536), inside: false), "opened leftwards from the same top: \(String(describing: drawer))")
         check(drawer.map { $0.frame.maxY == tab?.frame.maxY && $0.frame.maxX == window.minX } == true, "meeting the window's edge")
         let tight = CGRect(x: 120, y: 100, width: 800, height: 600)
-        check(Notch.place(beside: tight, screens: [screen], open: false)?.inside == false, "the tab fits left of a window near the edge")
+        check(Notch.place(beside: tight, screens: [screen], open: false) == Notch.Place(frame: CGRect(x: 120, y: 584, width: 34, height: 64), inside: true),
+              "near the screen's edge the tab is inside too, where its drawer will open")
+        let neighbour = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        check(Notch.place(beside: CGRect(x: 0, y: 100, width: 800, height: 600), screens: [screen, neighbour], open: false)?.inside == true,
+              "never across on the next display")
         check(Notch.place(beside: tight, screens: [screen], open: true) == Notch.Place(frame: CGRect(x: 120, y: 112, width: 300, height: 536), inside: true),
               "with no room for the drawer, it opens just inside the window")
         let full = CGRect(x: 0, y: 0, width: 1440, height: 875)
@@ -574,7 +583,12 @@ enum Tests {
         check((await request("POST", "/api/pair", body: code("654321"))).status == 403, "a code pairs one browser")
         check((await request("GET", "/api/state", cookie: String(repeating: "0", count: 64))).status == 401, "a made-up key")
 
-        let state = json(await request("GET", "/api/state", cookie: key))
+        let stateResponse = await request("GET", "/api/state", cookie: key)
+        let state = json(stateResponse)
+        check(stateResponse.headers["X-Leitmotif-Page"] == Page.version && (state["boards"] as? [[String: Any]])?.count == (state["clusters"] as? [[String: Any]])?.count,
+              "the state says which page it is, and keeps the old name for a page loaded before")
+        let script = String(decoding: (await request("GET", "/app.js")).body, as: UTF8.self)
+        check(script.contains("const PAGE = \"\(Page.version)\"") && !script.contains("__PAGE__"), "the page knows which it is")
         let clusters = state["clusters"] as? [[String: Any]] ?? []
         check(clusters.count == 1 && clusters.first?["name"] as? String == "Family" && clusters.first?["unread"] as? Int == 2, "the clusters, to a paired browser")
         check((await request("GET", "/api/messages?chat=\(trio.id)", cookie: key)).status == 404, "a chat not on a cluster is out of reach")

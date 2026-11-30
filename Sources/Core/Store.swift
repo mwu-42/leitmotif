@@ -71,15 +71,22 @@ struct StoreFile: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         salt = try c.decode(String.self, forKey: .salt)
         leitmotif = try c.decodeIfPresent(Int.self, forKey: .leitmotif) ?? 1
-        // Before clusters had their name they were "boards".
-        let legacy = try decoder.container(keyedBy: Legacy.self)
-        clusters = try c.decodeIfPresent([Cluster].self, forKey: .clusters) ?? legacy.decodeIfPresent([Cluster].self, forKey: .boards) ?? []
+        // Kept on disk as "boards", their name before (so an older leitmotif still reads them); "clusters"
+        // as a build or two wrote it.
+        let other = try decoder.container(keyedBy: Other.self)
+        clusters = try c.decodeIfPresent([Cluster].self, forKey: .clusters) ?? other.decodeIfPresent([Cluster].self, forKey: .clusters) ?? []
         web = try c.decodeIfPresent(Bool.self, forKey: .web) ?? false
         panel = try c.decodeIfPresent(Bool.self, forKey: .panel) ?? true
         browsers = (try? c.decodeIfPresent([Browser].self, forKey: .browsers)) ?? []
     }
 
-    private enum Legacy: String, CodingKey { case boards }
+    /// leitmotif.json is leitmotif's own (no one else reads it), so it keeps its old spelling.
+    enum CodingKeys: String, CodingKey {
+        case leitmotif, salt, web, panel, browsers
+        case clusters = "boards"
+    }
+
+    private enum Other: String, CodingKey { case clusters }
 
     static func fresh() -> StoreFile { StoreFile(salt: Ids.random(16)) }
 

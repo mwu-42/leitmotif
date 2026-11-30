@@ -4,6 +4,9 @@ import Foundation
 /// script is `/app.js` (the page's policy runs no inline script). Message text is only ever set as
 /// text, never as HTML.
 enum Page {
+    /// Which page this is (changes with it), for a page left open across a new build.
+    static let version = String(Ids.sha256(html + script).prefix(12))
+
     static let html = #"""
 <!doctype html>
 <html lang="en">
@@ -117,6 +120,7 @@ const fresh = () => ({ clusters: [], seen: "", open: null, openChanged: null, me
   pending: [], files: [], drafts: {}, media: new Map(), stick: true, loading: false, earlier: false });
 let state = fresh();
 const POLL = 3000;
+const PAGE = "__PAGE__";
 
 async function api(path, options = {}) {
   options.headers = Object.assign({ "X-Leitmotif": "1" }, options.headers || {});
@@ -216,6 +220,9 @@ function findChat(id) {
 async function poll() {
   try {
     const response = await api("/api/state");
+    // A new leitmotif on the Mac: this page loads its new self.
+    const page = response.headers.get("X-Leitmotif-Page");
+    if (page && page !== PAGE) { location.reload(); return; }
     const answer = await response.json();
     showApp();
     state.clusters = answer.clusters || [];

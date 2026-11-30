@@ -111,8 +111,11 @@ enum Notch {
         let floor = max(window.minY + 12, screen.minY)
         let size = isOpen ? CGSize(width: open.width, height: min(open.height, top - floor)) : tab
         guard top - floor >= tab.height else { return nil }
-        let outside = CGRect(x: window.minX - size.width, y: top - size.height, width: size.width, height: size.height)
-        if screens.contains(where: { $0.contains(outside) }) { return Place(frame: outside, inside: false) }
-        return Place(frame: CGRect(x: window.minX, y: top - size.height, width: size.width, height: size.height), inside: true)
+        // One side for the tab and the drawer alike (so the drawer opens where the tab is): outside, if the
+        // open drawer fits left of the window on its own screen; else just inside its edge.
+        let drawer = CGRect(x: window.minX - open.width, y: top - min(open.height, top - floor), width: open.width, height: min(open.height, top - floor))
+        let inside = !screen.contains(drawer)
+        return Place(frame: CGRect(x: inside ? window.minX : window.minX - size.width, y: top - size.height, width: size.width, height: size.height),
+                     inside: inside)
     }
 }

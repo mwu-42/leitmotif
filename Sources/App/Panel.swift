@@ -19,6 +19,8 @@ final class PanelController {
     private var observers: [Any] = []
     /// When the pointer left the open drawer (it folds a moment later).
     private var leftAt: Date?
+    /// The frame last asked for (the panel's own reports where an animation has got to).
+    private var target: NSRect?
 
     init(library: Library, model: AppModel) {
         self.library = library
@@ -58,14 +60,20 @@ final class PanelController {
 
     private func hide() {
         panel?.orderOut(nil)
+        target = nil
         notch.isOpen = false
         notch.stays = false
         leftAt = nil
     }
 
     private func toggle() {
-        notch.stays = !notch.isOpen || !notch.stays
-        notch.isOpen = notch.stays
+        if notch.isOpen, notch.stays {
+            // Unpinned: it folds once the pointer leaves, as when it was opened by pointing.
+            notch.stays = false
+        } else {
+            notch.stays = true
+            notch.isOpen = true
+        }
         leftAt = nil
         if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier { follow(pid, animated: true) }
     }
@@ -73,7 +81,8 @@ final class PanelController {
     private func follow(_ pid: pid_t, animated: Bool = false) {
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return update() }
         guard let window = Self.messagesWindow(pid) else { return hide() }
-        let screens = NSScreen.screens.map(\.frame)
+        // Within the screens' usable parts (not under a Dock at the side, or the menu bar).
+        let screens = NSScreen.screens.map(\.visibleFrame)
         guard let tab = Notch.place(beside: window, screens: screens, open: false) else { return hide() }
         let open = Notch.place(beside: window, screens: screens, open: true)
         // Opened by pointing at the tab; folded a moment after the pointer leaves (unless clicked open).
@@ -98,17 +107,15 @@ final class PanelController {
         let place = notch.isOpen ? (open ?? tab) : tab
         if notch.inside != place.inside { notch.inside = place.inside }
         let panel = self.panel ?? make()
-        if panel.frame != place.frame {
-            if animate {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.2
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    panel.animator().setFrame(place.frame, display: true)
-                } completionHandler: { panel.invalidateShadow() }
-            } else {
-                panel.setFrame(place.frame, display: true)
-                panel.invalidateShadow()
-            }
+        // Compared with what was last asked for, so a tick doesn't snap an opening drawer to its end and
+        // back; a new place (Messages moved) replaces any animation under way.
+        if target != place.frame {
+            target = place.frame
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = animate ? 0.2 : 0
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(place.frame, display: true)
+            } completionHandler: { panel.invalidateShadow() }
         }
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
@@ -124,6 +131,8 @@ final class PanelController {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.becomesKeyOnlyIfNeeded = true
+        // leitmotif is never the app in front while the notch is up: its tips show anyway.
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         let host = NSHostingView(rootView: NotchView(notch: notch, model: model, library: library))
         host.sizingOptions = []
@@ -348,8 +357,14 @@ struct Face: View {
 struct Monogram: View {
     let chat: Chat
 
+    /// Name endings that aren't a family name.
+    static let suffixes: Set<String> = ["jr", "jr.", "sr", "sr.", "ii", "iii", "iv", "phd", "md", "esq", "esq."]
+
     var initials: String? {
-        let words = chat.name.split(separator: " ").filter { $0.first?.isLetter == true }
+        var words = chat.name.split(separator: " ").filter { $0.first?.isLetter == true }
+        while words.count > 1, let last = words.last, Self.suffixes.contains(last.lowercased().trimmingCharacters(in: .punctuationCharacters)) || Self.suffixes.contains(last.lowercased()) {
+            words.removeLast()
+        }
         guard let first = words.first?.first else { return nil }
         let second = chat.isGroup ? nil : words.dropFirst().last?.first
         return (String(first) + (second.map(String.init) ?? "")).uppercased()

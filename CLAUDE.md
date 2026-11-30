@@ -37,8 +37,9 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
   `LEITMOTIF_HOME`**: the real ones hold the owner's contacts' names.
 - The notch's Liquid Glass can't be drawn offscreen (`__snapshot notch` shows a plain material in its
   place); its look on glass is checked on screen only, by the owner.
-- They were called boards before: `leitmotif boards` is still an alias, and leitmotif.json's old `boards` key
-  is read as clusters.
+- They were called boards before: `leitmotif boards` is still an alias, and leitmotif.json (leitmotif's own)
+  keeps them under `boards` on disk, so an older build still reads them. The PC page's /api/state carries
+  `boards` too, and its page version, so a page left open across a new build reloads itself.
 - SwiftUI: write `@Local`, not `@State` (in the macOS 26 SDK `@State` is a macro whose plugin only ships with
   Xcode). Use a plain `VStack` in lists, not `LazyVStack`, which can freeze on macOS 26 (toyl's finding).
 

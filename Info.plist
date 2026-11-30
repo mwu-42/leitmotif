@@ -27,9 +27,9 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>leitmotif: your messages, on boards.</string>
+	<string>leitmotif: your messages, in clusters.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>leitmotif shows your contacts' names on your boards instead of their numbers. Names stay on your Mac and your own PC.</string>
+	<string>leitmotif shows your contacts' names in your clusters instead of their numbers. Names stay on your Mac and your own PC.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>leitmotif sends your messages through Messages, the way you would, when you reply from leitmotif or from your PC.</string>
 	<key>NSSupportsAutomaticTermination</key>
