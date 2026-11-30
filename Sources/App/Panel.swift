@@ -106,6 +106,7 @@ final class PanelController {
         }
         let place = notch.isOpen ? (open ?? tab) : tab
         if notch.inside != place.inside { notch.inside = place.inside }
+        if notch.flush != place.flush { notch.flush = place.flush }
         let panel = self.panel ?? make()
         // Compared with what was last asked for, so a tick doesn't snap an opening drawer to its end and
         // back; a new place (Messages moved) replaces any animation under way.
@@ -165,12 +166,43 @@ final class NotchModel: ObservableObject {
     @Published var isOpen = false
     /// Clicked open: stays till it's clicked shut.
     @Published var stays = false
-    /// Inside Messages' window (no room to its left): it meets the window on its left, not its right.
+    /// Inside Messages' window (it's against its screen's left edge): it meets the window on its left.
     @Published var inside = false
+    /// Meeting the window's edge (ears drawn there); false for a drawer opened over the window.
+    @Published var flush = true
     var toggled: () -> Void = {}
 }
 
-/// The notch: the tab, or the drawer of clusters, in glass, square where it meets Messages' window.
+/// The Mac's notch on its side: long and shallow, joined to Messages' window along one edge, where its
+/// "ears" curve into the window's edge, and rounded on the side away from it. Without ears (a drawer opened
+/// over the window), a plain rounded card.
+struct SideNotch: Shape {
+    var attachedOnRight = true
+    var ears = true
+    var radius: CGFloat = 10
+    var ear: CGFloat = Notch.ear
+
+    func path(in rect: CGRect) -> Path {
+        guard ears else { return Path(roundedRect: rect, cornerRadius: radius) }
+        let w = rect.width, h = rect.height
+        let f = min(ear, h / 4), r = min(radius, (h - 2 * f) / 2, w - f)
+        var path = Path()
+        // Drawn joined on the right (x = w), from the top of the joined edge round to its bottom.
+        path.move(to: CGPoint(x: w, y: 0))
+        path.addQuadCurve(to: CGPoint(x: w - f, y: f), control: CGPoint(x: w, y: f))
+        path.addLine(to: CGPoint(x: r, y: f))
+        path.addQuadCurve(to: CGPoint(x: 0, y: f + r), control: CGPoint(x: 0, y: f))
+        path.addLine(to: CGPoint(x: 0, y: h - f - r))
+        path.addQuadCurve(to: CGPoint(x: r, y: h - f), control: CGPoint(x: 0, y: h - f))
+        path.addLine(to: CGPoint(x: w - f, y: h - f))
+        path.addQuadCurve(to: CGPoint(x: w, y: h), control: CGPoint(x: w, y: h - f))
+        path.closeSubpath()
+        let mirrored = attachedOnRight ? path : path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: w, ty: 0))
+        return mirrored.offsetBy(dx: rect.minX, dy: rect.minY)
+    }
+}
+
+/// The notch: the folded tab, or the drawer of clusters, in glass, in the notch's shape.
 struct NotchView: View {
     @ObservedObject var notch: NotchModel
     @ObservedObject var model: AppModel
@@ -178,11 +210,8 @@ struct NotchView: View {
     /// Messages' Liquid Glass (on screen); a plain material when drawn offscreen, where glass can't be.
     var glass = true
 
-    var shape: UnevenRoundedRectangle {
-        let r: CGFloat = notch.isOpen ? 18 : 13
-        return notch.inside
-            ? UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: r, topTrailingRadius: r)
-            : UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: 0, topTrailingRadius: 0)
+    var shape: SideNotch {
+        SideNotch(attachedOnRight: !notch.inside, ears: notch.flush, radius: notch.isOpen ? 18 : 10)
     }
 
     var body: some View {
@@ -190,10 +219,12 @@ struct NotchView: View {
             if notch.isOpen {
                 Drawer(notch: notch, model: model, library: library)
                     .frame(width: Notch.open.width)
+                    .padding(.vertical, notch.flush ? Notch.ear : 0)
                     .transition(.opacity)
             } else {
                 Tab(notch: notch, library: library)
-                    .frame(width: Notch.tab.width, height: Notch.tab.height)
+                    .frame(width: Notch.tab.width)
+                    .padding(.vertical, Notch.ear)
                     .transition(.opacity)
             }
         }
@@ -205,7 +236,7 @@ struct NotchView: View {
 
     struct Surface: ViewModifier {
         let glass: Bool
-        let shape: UnevenRoundedRectangle
+        let shape: SideNotch
 
         func body(content: Content) -> some View {
             if glass { content.glassEffect(.regular, in: shape) } else { content.background(.regularMaterial, in: shape) }
@@ -220,14 +251,19 @@ struct Tab: View {
 
     var body: some View {
         let unread = library.readable ? library.unreadOnClusters : 0
-        VStack(spacing: 3) {
-            Image(systemName: "circle.grid.2x2.fill")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.primary.opacity(0.55))
+        VStack(spacing: 6) {
+            // leitmotif's mark, four dots (drawn as shapes, so it looks the same on glass and off it).
+            Grid(horizontalSpacing: 2.5, verticalSpacing: 2.5) {
+                ForEach(0..<2, id: \.self) { _ in
+                    GridRow { ForEach(0..<2, id: \.self) { _ in Circle().fill(Color(nsColor: .secondaryLabelColor)).frame(width: 5.5, height: 5.5) } }
+                }
+            }
             if unread > 0 {
                 Text(unread > 99 ? "99+" : "\(unread)")
                     .font(.system(size: 10, weight: .bold).monospacedDigit())
-                    .foregroundStyle(Theme.unread)
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 18, minHeight: 16)
+                    .background(Capsule().fill(Theme.unread))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

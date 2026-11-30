@@ -88,34 +88,48 @@ struct Snapshot: Codable, Equatable, Sendable {
 
 func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
-/// Where leitmotif's notch sits on Messages' window (all in AppKit's coordinates): a tab flush against
-/// the window's left edge near its top (below its rounded corner and title bar), that opens into a
-/// drawer from the same place. Outside the window when the screen has room to its left; otherwise just
-/// inside its edge, over Messages' sidebar.
+/// Where leitmotif's notch sits on Messages' window (all in AppKit's coordinates): the Mac's notch turned
+/// on its side, long and shallow, on the outside of the window's left edge near its top (below its rounded
+/// corner and title bar); it opens into a drawer from the same place. With too little room for the whole
+/// drawer to the window's left, the drawer opens from the notch's outer edge over the window; only a
+/// window against its screen's left edge puts the notch just inside it.
 enum Notch {
-    static let tab = CGSize(width: 34, height: 64)
+    /// Folded: its depth out from the window, and its length along the window's edge (its ears included).
+    static let tab = CGSize(width: 30, height: 180)
     static let open = CGSize(width: 300, height: 540)
+    /// The curves where it meets the window's edge (the notch's "ears"), and its outer corners.
+    static let ear: CGFloat = 8
     /// How far below the window's top the notch starts.
     static let below: CGFloat = 52
+    /// The shortest it may be, on a short window.
+    static let shortest: CGFloat = 80
 
     struct Place: Equatable {
         var frame: CGRect
-        /// Inside the window's edge (no room to its left), so it's square on its left, not its right.
+        /// Inside the window's edge (the window's against its screen's left edge): it meets the window on
+        /// its left, not its right.
         var inside: Bool
+        /// Meeting the window's edge (its ears drawn there); false for a drawer opened over the window.
+        var flush: Bool
     }
 
     static func place(beside window: CGRect, screens: [CGRect], open isOpen: Bool) -> Place? {
         let area = { (screen: CGRect) -> CGFloat in let both = screen.intersection(window); return both.isNull ? 0 : both.width * both.height }
         guard let screen = screens.filter({ area($0) > 0 }).max(by: { area($0) < area($1) }) ?? screens.first else { return nil }
         let top = min(window.maxY, screen.maxY) - below
-        let floor = max(window.minY + 12, screen.minY)
-        let size = isOpen ? CGSize(width: open.width, height: min(open.height, top - floor)) : tab
-        guard top - floor >= tab.height else { return nil }
-        // One side for the tab and the drawer alike (so the drawer opens where the tab is): outside, if the
-        // open drawer fits left of the window on its own screen; else just inside its edge.
-        let drawer = CGRect(x: window.minX - open.width, y: top - min(open.height, top - floor), width: open.width, height: min(open.height, top - floor))
-        let inside = !screen.contains(drawer)
-        return Place(frame: CGRect(x: inside ? window.minX : window.minX - size.width, y: top - size.height, width: size.width, height: size.height),
-                     inside: inside)
+        let room = top - max(window.minY + 12, screen.minY)
+        guard room >= shortest else { return nil }
+        let length = min(tab.height, room)
+        // Outside whenever the folded notch fits left of the window, on the window's own screen.
+        let inside = window.minX - tab.width < screen.minX
+        guard isOpen else {
+            return Place(frame: CGRect(x: inside ? window.minX : window.minX - tab.width, y: top - length, width: tab.width, height: length),
+                         inside: inside, flush: true)
+        }
+        let height = max(length, min(open.height, room))
+        if inside { return Place(frame: CGRect(x: window.minX, y: top - height, width: open.width, height: height), inside: true, flush: true) }
+        // Out to the left as far as it can go, and over the window for the rest.
+        let x = max(screen.minX, window.minX - open.width)
+        return Place(frame: CGRect(x: x, y: top - height, width: open.width, height: height), inside: false, flush: x + open.width == window.minX)
     }
 }

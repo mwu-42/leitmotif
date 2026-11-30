@@ -28,13 +28,15 @@ Korean included). A file is first copied into a folder of leitmotif's own in Mes
 attachments folder (`~/Library/Messages/Attachments/leitmotif`), which Messages sends from without copying
 again, so those copies are kept, as Messages' own are.
 
-**On Messages.** While Messages is the app in front, a small glass tab sits on its window's left edge, near the
-top, in Messages' own Liquid Glass, with the number of new messages in your clusters. Point at it and it opens
-into a drawer of your clusters, one under another, each chat a round face with its initials (as Messages shows
-pinned conversations) and a blue count when it has new messages. It folds away when the pointer leaves, or click
-the tab (or the pin) to keep it open. Clicking a face opens the chat in Messages without leaving Messages;
-right-click to reply in leitmotif instead. When there's no room to the left of Messages' window, the tab and
-drawer sit just inside its edge. It follows the window as you move it, and goes when you switch to another app.
+**On Messages.** While Messages is the app in front, leitmotif's notch sits on the outside of its window's left
+edge, near the top: the Mac's notch turned on its side, long and shallow, its ends curving into the window's edge,
+in Messages' own Liquid Glass, with the number of new messages in your clusters. Point at it and it opens into a
+drawer of your clusters, one under another, each chat a round face with its initials (as Messages shows pinned
+conversations) and a blue count when it has new messages. It folds away when the pointer leaves, or click the
+notch (or the pin) to keep it open. Clicking a face opens the chat in Messages without leaving Messages;
+right-click to reply in leitmotif instead. If there isn't room for the whole drawer to the left of Messages'
+window, it opens from the notch out over the window. Only a window pushed right against the screen's left edge
+puts the notch just inside it. It follows the window as you move it, and goes when you switch to another app.
 It finds Messages' window from the list of windows on screen, which needs no permission. Turn it off in
 Settings, under On Messages.
 

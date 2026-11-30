@@ -39,6 +39,7 @@ enum Picture {
                 // The notch on a stand-in for Messages' window's edge (its glass needs something behind it).
                 let notch = NotchModel()
                 notch.isOpen = mode == "notch-open"
+                notch.flush = !arguments.contains("over")
                 let tab = notch.isOpen ? Notch.open : Notch.tab
                 size = NSSize(width: tab.width + 160, height: tab.height + 120)
                 root = AnyView(HStack(spacing: 0) {

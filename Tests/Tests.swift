@@ -195,25 +195,28 @@ enum Tests {
         check(!Tailnet.isTailnet([100, 128, 0, 1]) && !Tailnet.isTailnet([192, 168, 1, 2]), "outside it")
         check(Tailnet.isAllowed(.hostPort(host: "127.0.0.1", port: 1)) && !Tailnet.isAllowed(.hostPort(host: "192.168.1.2", port: 1)), "who may connect")
 
-        // The notch on Messages' window: a tab flush against its left edge near its top, opening there.
+        // The notch on Messages' window: the Mac's notch on its side, outside its left edge near its top.
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 875), second = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
         let window = CGRect(x: 400, y: 100, width: 800, height: 600)
         let tab = Notch.place(beside: window, screens: [screen], open: false)
-        check(tab == Notch.Place(frame: CGRect(x: 366, y: 584, width: 34, height: 64), inside: false), "the tab, flush on the left, near the top: \(String(describing: tab))")
+        check(tab == Notch.Place(frame: CGRect(x: 370, y: 468, width: 30, height: 180), inside: false, flush: true),
+              "the notch, long and outside on the left, near the top: \(String(describing: tab))")
         let drawer = Notch.place(beside: window, screens: [screen], open: true)
-        check(drawer == Notch.Place(frame: CGRect(x: 100, y: 112, width: 300, height: 536), inside: false), "opened leftwards from the same top: \(String(describing: drawer))")
-        check(drawer.map { $0.frame.maxY == tab?.frame.maxY && $0.frame.maxX == window.minX } == true, "meeting the window's edge")
+        check(drawer == Notch.Place(frame: CGRect(x: 100, y: 112, width: 300, height: 536), inside: false, flush: true),
+              "opened leftwards from the same top, meeting the window: \(String(describing: drawer))")
         let tight = CGRect(x: 120, y: 100, width: 800, height: 600)
-        check(Notch.place(beside: tight, screens: [screen], open: false) == Notch.Place(frame: CGRect(x: 120, y: 584, width: 34, height: 64), inside: true),
-              "near the screen's edge the tab is inside too, where its drawer will open")
+        check(Notch.place(beside: tight, screens: [screen], open: false) == Notch.Place(frame: CGRect(x: 90, y: 468, width: 30, height: 180), inside: false, flush: true),
+              "outside even near the screen's edge")
+        let partly = Notch.place(beside: tight, screens: [screen], open: true)
+        check(partly == Notch.Place(frame: CGRect(x: 0, y: 112, width: 300, height: 536), inside: false, flush: false),
+              "its drawer opening from the notch's outer edge, over the window for the rest")
+        check(partly.map { $0.frame.contains(CGRect(x: 90, y: 468, width: 30, height: 180)) } == true, "still covering where the notch was")
+        let against = CGRect(x: 0, y: 100, width: 800, height: 600)
+        check(Notch.place(beside: against, screens: [screen], open: false)?.inside == true, "inside only for a window against the screen's left edge")
         let neighbour = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
-        check(Notch.place(beside: CGRect(x: 0, y: 100, width: 800, height: 600), screens: [screen, neighbour], open: false)?.inside == true,
-              "never across on the next display")
-        check(Notch.place(beside: tight, screens: [screen], open: true) == Notch.Place(frame: CGRect(x: 120, y: 112, width: 300, height: 536), inside: true),
-              "with no room for the drawer, it opens just inside the window")
-        let full = CGRect(x: 0, y: 0, width: 1440, height: 875)
-        check(Notch.place(beside: full, screens: [screen], open: false)?.frame.minX == 0 && Notch.place(beside: full, screens: [screen], open: false)?.inside == true,
-              "on a full-screen window, inside its edge")
+        check(Notch.place(beside: against, screens: [screen, neighbour], open: false)?.inside == true, "never across on the next display")
+        let short = Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 200), screens: [screen], open: false)
+        check(short?.frame.height == 136, "shorter on a short window")
         let straddling = CGRect(x: 1400, y: 300, width: 900, height: 700)
         check(Notch.place(beside: straddling, screens: [screen, second], open: false)?.frame.maxY == 948, "on the screen holding most of the window")
         check(Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 90), screens: [screen], open: false) == nil, "none on a sliver of a window")
