@@ -1,3 +1,9 @@
+// The AppleScript in this file (`toChat`, `toPerson`, `fileToChat`, `fileToPerson`) is adapted from
+// BlueBubbles server's packages/server/src/server/api/apple/scripts.ts (github.com/BlueBubblesApp/
+// bluebubbles-server), licensed under the Apache License 2.0 (third_party/bluebubbles-server-LICENSE).
+// Changed here: what's sent is passed as the script's arguments (argv) instead of being escaped into the
+// script, and each script does one send. The rest of this file is leitmotif's own.
+
 import Foundation
 
 /// An AppleScript to run, and what it's given (as `argv`, so nothing sent is ever spliced into the

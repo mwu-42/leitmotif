@@ -90,5 +90,7 @@ reachable from the PC page.
 ./test.sh                # the checks, on a made-up Messages database (never your real one)
 ```
 
-Credits: how to read Messages' database and send through it comes from reading BlueBubbles
-(Apache-2.0; see `third_party/`).
+Credits: how to read Messages' database and send through it comes from reading BlueBubbles. The AppleScript
+that sends (in `Sources/Core/Sender.swift`) is adapted from bluebubbles-server's `scripts.ts`, which is under the
+Apache License 2.0: its license is in `third_party/`, and the file says what was changed. The web server is
+adapted from Oyl's own.
