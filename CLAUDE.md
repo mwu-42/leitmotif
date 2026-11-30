@@ -12,7 +12,8 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 ./build.sh --no-install  # just build/leitmotif.app
 ./build.sh               # build, install ~/Applications/leitmotif.app, link ~/.local/bin/leitmotif
                          # (stops, without installing, while leitmotif is running)
-./build.sh --replace     # install over a running leitmotif: quits it and reopens it. Only when the owner asks
+./build.sh --replace     # install over a running leitmotif: quits it and reopens it behind your work
+                         # (the owner's standing wish: always install right away, see below)
 ```
 
 ```bash
@@ -30,7 +31,9 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
 - Build with the command line tools' `swiftc` only. No Xcode project, no packages. For a quick compile
   check that installs nothing: `swiftc -Onone -swift-version 5 -parse-as-library -target
   arm64-apple-macos26.0 $(find Sources -name '*.swift') -o build/check/leitmotif`.
-- **Never open, relaunch or activate leitmotif yourself** (no `open`, no `osascript … activate`, no running
+- **Install right away.** The owner wants every change that builds and passes `./test.sh` installed at once,
+  without asking: `./build.sh --replace` (it quits a running leitmotif and reopens it in the background).
+- **Never open, relaunch or activate leitmotif yourself** otherwise (no `open`, no `osascript … activate`, no running
   the app binary without a subcommand). Ask the owner first. Check the look offscreen with `__snapshot`
   and the logic with `./test.sh`.
 - **Never run `leitmotif clusters` (or read `clusters.json` or `leitmotif.json`) without a scratch
