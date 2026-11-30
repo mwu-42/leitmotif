@@ -1,0 +1,114 @@
+import CryptoKit
+import Foundation
+
+/// Where leitmotif keeps things. `LEITMOTIF_HOME` moves its folder (for tests and scratch runs, and for
+/// Oyl's own headless tests); `LEITMOTIF_CHATDB` points it at another Messages database (a synthetic
+/// one: never a copy of the real one).
+enum Paths {
+    static var folder: URL {
+        if let home = ProcessInfo.processInfo.environment["LEITMOTIF_HOME"], !home.isEmpty { return URL(fileURLWithPath: home, isDirectory: true) }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/leitmotif", isDirectory: true)
+    }
+
+    /// The boards and settings (leitmotif's own; nobody else writes it).
+    static var store: URL { folder.appendingPathComponent("leitmotif.json") }
+    /// The snapshot Oyl reads (see docs/oyl-integration.md).
+    static var snapshot: URL { folder.appendingPathComponent("boards.json") }
+
+    static var messages: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Messages", isDirectory: true) }
+
+    static var chatDB: URL {
+        if let db = ProcessInfo.processInfo.environment["LEITMOTIF_CHATDB"], !db.isEmpty { return URL(fileURLWithPath: db) }
+        return messages.appendingPathComponent("chat.db")
+    }
+
+    /// Whether leitmotif is pointed somewhere other than the owner's real things (a scratch run).
+    static var isScratch: Bool { ProcessInfo.processInfo.environment["LEITMOTIF_HOME"].map { !$0.isEmpty } ?? false }
+}
+
+/// A board: a named grouping of chats, in the owner's order.
+struct Board: Codable, Equatable, Identifiable, Sendable {
+    var id: String
+    var name: String
+    /// Chat ids (`Chat.id`), in the order shown.
+    var chats: [String]
+}
+
+/// A browser paired with the PC page, known by its key's hash (the key's only in the browser).
+struct Browser: Codable, Equatable, Sendable {
+    var hash: String
+    var name: String
+    var paired: Date
+    var seen: Date
+}
+
+/// leitmotif.json: the boards, the settings, the browsers paired with the PC page, and the salt that
+/// makes chat ids opaque. Written whole and atomically, readable by the owner alone.
+struct StoreFile: Codable, Equatable, Sendable {
+    var leitmotif = 1
+    var salt: String
+    var boards: [Board] = []
+    var web = false
+    var panel = true
+    var browsers: [Browser] = []
+
+    static func fresh() -> StoreFile { StoreFile(salt: Ids.random(16)) }
+
+    static func load(from url: URL) -> StoreFile? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return try? decoder.decode(StoreFile.self, from: data)
+    }
+
+    /// The store at `url`, or a fresh one if there's none. A file that's there but can't be read is
+    /// set aside (never overwritten), so a bad edit can't lose the boards.
+    static func loadOrCreate(at url: URL) -> StoreFile {
+        if let kept = load(from: url) { return kept }
+        if FileManager.default.fileExists(atPath: url.path) {
+            let aside = url.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            try? FileManager.default.moveItem(at: url, to: aside)
+        }
+        return fresh()
+    }
+
+    func save(to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        try Files.write(try encoder.encode(self), to: url)
+    }
+}
+
+enum Files {
+    /// `data` into `url` whole (written aside, then moved in), readable by the owner alone.
+    static func write(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}
+
+enum Ids {
+    /// `count` random bytes as hex.
+    static func random(_ count: Int) -> String {
+        var bytes = [UInt8](repeating: 0, count: count)
+        _ = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A chat's id: opaque (a salted hash of its identifier, which is a phone number or an address
+    /// for a one-to-one chat), so it can be logged and handed to Oyl. The same for a person's SMS and
+    /// iMessage chats, which Messages shows as one.
+    static func chat(identifier: String, salt: String) -> String {
+        let digest = SHA256.hash(data: Data((salt + "|" + identifier.lowercased()).utf8))
+        return "c" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func board() -> String { "b" + random(6) }
+
+    static func sha256(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}

@@ -13,10 +13,36 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 ./test.sh                # the headless checks, on a synthetic chat.db made in the test
 ```
 
-- Build with the command line tools' `swiftc` only. No Xcode project, no packages.
-- **Never open, relaunch or activate leitmotif yourself** (no `open`, no `leitmotif://`, no
-  `osascript … activate`, no running the app binary without a subcommand). Ask the owner first.
-  Check the look offscreen with `__snapshot` and the logic with `./test.sh`.
+```bash
+# the window, drawn offscreen from a made-up world (no Dock icon, no window, no Contacts, no sending):
+./test.sh && export LEITMOTIF_HOME=/tmp/lm LEITMOTIF_CHATDB=/tmp/lm/chat.db
+build/test/leitmotif-tests --demo          # a synthetic chat.db and three boards in /tmp/lm
+leitmotif __snapshot /tmp/b.png [boards|settings|add:<n>] [dark] [contacts]
+```
+
+- Build with the command line tools' `swiftc` only. No Xcode project, no packages. For a quick compile
+  check that installs nothing: `swiftc -Onone -swift-version 5 -parse-as-library -target
+  arm64-apple-macos26.0 $(find Sources -name '*.swift') -o build/check/leitmotif`.
+- **Never open, relaunch or activate leitmotif yourself** (no `open`, no `osascript … activate`, no running
+  the app binary without a subcommand). Ask the owner first. Check the look offscreen with `__snapshot`
+  and the logic with `./test.sh`.
+- **Never run `leitmotif boards` (or read `boards.json` or `leitmotif.json`) without a scratch
+  `LEITMOTIF_HOME`**: the real ones hold the owner's contacts' names.
+- SwiftUI: write `@Local`, not `@State` (in the macOS 26 SDK `@State` is a macro whose plugin only ships with
+  Xcode). Use a plain `VStack` in lists, not `LazyVStack`, which can freeze on macOS 26 (toyl's finding).
+
+## How it's built
+
+- `Sources/Core` (no AppKit; what the tests build):
+  - `Messages.swift`: reads `chat.db` read-only, each call opening and closing it; `TypedStream.swift`
+    reads `attributedBody`; `Names.swift` matches numbers to contacts and names chats.
+  - `Library.swift`: the model the app, the PC page and the tests share: boards, chats, sending, the snapshot.
+  - `Store.swift` (`leitmotif.json`, paths, ids), `Snapshot.swift` (`boards.json`, what Oyl reads).
+  - `Sender.swift` (AppleScript plans, with `DryRun`), `Web.swift` + `WebRoutes.swift` + `Page.swift`
+    (the PC page), `Attachments.swift`.
+- `Sources/App`: the window (`Views.swift`), `App.swift`, `Osascript.swift` (the real runner), `Picture.swift`.
+- `Sources/CLI`: `leitmotif boards [--json]`.
+- `Tests/`: `Synthetic.swift` makes the made-up `chat.db`; `Tests.swift` holds the checks.
 
 ## Rules
 

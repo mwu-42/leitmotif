@@ -1,0 +1,141 @@
+import Foundation
+
+/// An AppleScript to run, and what it's given (as `argv`, so nothing sent is ever spliced into the
+/// script: no escaping, nothing to inject).
+struct SendPlan: Equatable, Sendable, Codable {
+    var script: String
+    var arguments: [String]
+}
+
+/// Runs a plan: `osascript` in the app; in tests, something that only records it.
+protocol ScriptRunner: Sendable {
+    func run(_ plan: SendPlan) async throws -> String
+}
+
+/// The dry run: what would have been run, never run.
+final class DryRun: ScriptRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var ran: [SendPlan] = []
+    /// Fail the first `failing` plans (to try the fallback).
+    var failing = 0
+
+    var plans: [SendPlan] { lock.withLock { ran } }
+
+    func run(_ plan: SendPlan) async throws -> String {
+        try lock.withLock {
+            ran.append(plan)
+            if failing > 0 {
+                failing -= 1
+                throw SendError("dry run: told to fail")
+            }
+            return ""
+        }
+    }
+}
+
+struct SendError: Error, Equatable, Sendable, CustomStringConvertible {
+    var description: String
+    init(_ description: String) { self.description = description }
+}
+
+/// Sending through Messages itself, by AppleScript (as BlueBubbles does without its Private API): to the
+/// chat by its id; for a one-to-one chat, failing that, to the person on iMessage.
+enum Sender {
+    static let toChat = """
+        on run argv
+        set chatID to item 1 of argv
+        set theText to item 2 of argv
+        tell application "Messages"
+        set targetChat to a reference to chat id chatID
+        send theText to targetChat
+        end tell
+        end run
+        """
+
+    static let toPerson = """
+        on run argv
+        set theAddress to item 1 of argv
+        set theText to item 2 of argv
+        tell application "Messages"
+        set targetService to 1st account whose service type = iMessage
+        set targetBuddy to participant theAddress of targetService
+        send theText to targetBuddy
+        end tell
+        end run
+        """
+
+    // The delay lets Messages take the file in before osascript ends (BlueBubbles' finding).
+    static let fileToChat = """
+        on run argv
+        set chatID to item 1 of argv
+        tell application "Messages"
+        set theFile to (item 2 of argv) as POSIX file
+        set targetChat to a reference to chat id chatID
+        send theFile to targetChat
+        end tell
+        delay 1
+        end run
+        """
+
+    static let fileToPerson = """
+        on run argv
+        set theAddress to item 1 of argv
+        tell application "Messages"
+        set theFile to (item 2 of argv) as POSIX file
+        set targetService to 1st account whose service type = iMessage
+        set targetBuddy to participant theAddress of targetService
+        send theFile to targetBuddy
+        end tell
+        delay 1
+        end run
+        """
+
+    /// The plans for sending `text` to `chat`, the first tried first.
+    static func plans(text: String, to chat: Chat) -> [SendPlan] {
+        plans(chat: chat, toChat: toChat, toPerson: toPerson, payload: text)
+    }
+
+    /// The plans for sending the file at `file` (already somewhere Messages can read it: see `stage`).
+    static func plans(file: URL, to chat: Chat) -> [SendPlan] {
+        plans(chat: chat, toChat: fileToChat, toPerson: fileToPerson, payload: file.path)
+    }
+
+    private static func plans(chat: Chat, toChat: String, toPerson: String, payload: String) -> [SendPlan] {
+        var plans = chat.guids.prefix(1).map { SendPlan(script: toChat, arguments: [$0, payload]) }
+        if !chat.isGroup, let person = chat.handles.first ?? (chat.identifier.hasPrefix("chat") ? nil : chat.identifier) {
+            plans.append(SendPlan(script: toPerson, arguments: [person, payload]))
+        }
+        return plans
+    }
+
+    /// Tries each plan in turn until one works. Nil when sent; else why not (the last plan's words).
+    static func send(_ plans: [SendPlan], with runner: ScriptRunner) async -> SendError? {
+        guard !plans.isEmpty else { return SendError("leitmotif doesn't know how to reach this chat") }
+        var last = SendError("not sent")
+        for plan in plans {
+            do {
+                _ = try await runner.run(plan)
+                return nil
+            } catch let error as SendError {
+                last = error
+            } catch {
+                last = SendError(error.localizedDescription)
+            }
+        }
+        return last
+    }
+
+    /// Where a file to send is put first: Messages sends files from its own attachments folder without
+    /// copying them again, so they're kept (as BlueBubbles keeps its own). Each in a folder of its own,
+    /// so names never collide.
+    static func stage(_ data: Data, named name: String, in folder: URL) throws -> URL {
+        let place = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        let file = place.appendingPathComponent(Attachments.safeName(name))
+        try data.write(to: file)
+        return file
+    }
+
+    /// The folder for files to send: in Messages' own attachments folder.
+    static var outgoing: URL { Paths.messages.appendingPathComponent("Attachments/leitmotif", isDirectory: true) }
+}

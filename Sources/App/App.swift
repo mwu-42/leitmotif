@@ -1,0 +1,184 @@
+import AppKit
+import Contacts
+import SwiftUI
+
+/// The app: the boards' window, kept up to date from Messages (looked at each second, read when it's
+/// changed). Closing the window leaves leitmotif running, so Oyl's snapshot (and the PC page) keep up.
+enum LeitmotifApp {
+    @MainActor static func run() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        app.mainMenu = Menus.main()
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let library = Library(runner: Osascript())
+    lazy var model = AppModel(library: library)
+    private var window: NSWindow?
+    private var tick: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        library.audioConverter = Osascript.m4a
+        model.start()
+        library.refresh(force: true)
+        let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.library.refresh() } }
+        tick.tolerance = 0.3
+        RunLoop.main.add(tick, forMode: .common)
+        self.tick = tick
+        showWindow()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    @objc func showWindow() {
+        if window == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 680),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.title = "leitmotif"
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.minSize = NSSize(width: 420, height: 320)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: RootView(model: model, library: library))
+            window.setFrameAutosaveName("boards")
+            if !window.setFrameUsingName("boards") { window.center() }
+            window.delegate = self
+            self.window = window
+        }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+}
+
+/// What the window shows beside the library: permissions, sheets.
+@MainActor
+final class AppModel: ObservableObject {
+    let library: Library
+    @Published var contacts: CNAuthorizationStatus
+    @Published var sheet: Sheet?
+    @Published var renaming: String?
+
+    enum Sheet: Identifiable, Equatable {
+        case addChats(board: String), settings
+        var id: String {
+            switch self {
+            case let .addChats(board): return "add-" + board
+            case .settings: return "settings"
+            }
+        }
+    }
+
+    private var observers: [Any] = []
+
+    init(library: Library, contacts: CNAuthorizationStatus = CNContactStore.authorizationStatus(for: .contacts)) {
+        self.library = library
+        self.contacts = contacts
+    }
+
+    func start() {
+        loadNames()
+        observers.append(NotificationCenter.default.addObserver(forName: .CNContactStoreDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.loadNames() }
+        })
+        // Back from System Settings, perhaps having allowed something.
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let now = CNContactStore.authorizationStatus(for: .contacts)
+                if now != self.contacts { self.contacts = now; self.loadNames() }
+                if !self.library.readable { self.library.refresh(force: true) }
+            }
+        })
+    }
+
+    /// People's names from Contacts, if it's allowed (never asks: see `allowContacts`).
+    func loadNames() {
+        contacts = CNContactStore.authorizationStatus(for: .contacts)
+        guard contacts == .authorized else { return }
+        Task.detached(priority: .utility) {
+            let names = Self.readContacts()
+            await MainActor.run { self.library.names = names }
+        }
+    }
+
+    /// Asks for Contacts: only when the owner chooses to.
+    func allowContacts() {
+        CNContactStore().requestAccess(for: .contacts) { _, _ in
+            Task { @MainActor in self.loadNames() }
+        }
+    }
+
+    nonisolated static func readContacts() -> Names {
+        let store = CNContactStore()
+        let keys: [CNKeyDescriptor] = [CNContactFormatter.descriptorForRequiredKeys(for: .fullName), CNContactNicknameKey as CNKeyDescriptor,
+                                       CNContactOrganizationNameKey as CNKeyDescriptor, CNContactPhoneNumbersKey as CNKeyDescriptor,
+                                       CNContactEmailAddressesKey as CNKeyDescriptor]
+        var people: [(name: String, handles: [String])] = []
+        try? store.enumerateContacts(with: CNContactFetchRequest(keysToFetch: keys)) { contact, _ in
+            let full = CNContactFormatter.string(from: contact, style: .fullName) ?? ""
+            let name = !full.isEmpty ? full : !contact.nickname.isEmpty ? contact.nickname : contact.organizationName
+            people.append((name, contact.phoneNumbers.map { $0.value.stringValue } + contact.emailAddresses.map { $0.value as String }))
+        }
+        return Names(people)
+    }
+
+    /// Opens the chat in Messages: at its newest message.
+    func open(_ chat: Chat) {
+        Task {
+            if let url = await library.messagesURL(for: chat) {
+                NSWorkspace.shared.open(url)
+            } else {
+                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Messages.app"))
+            }
+        }
+    }
+
+    func openFullDiskAccess() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+    }
+
+    func openContactsSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts")!)
+    }
+}
+
+/// The menu bar: the app's, editing (for typing in fields), and the window's.
+enum Menus {
+    @MainActor static func main() -> NSMenu {
+        let bar = NSMenu()
+        let app = NSMenu()
+        app.addItem(withTitle: "About leitmotif", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide leitmotif", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "Quit leitmotif", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Boards", action: #selector(AppDelegate.showWindow), keyEquivalent: "0")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        for (title, menu) in [("leitmotif", app), ("Edit", edit), ("Window", window)] {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            bar.addItem(item)
+        }
+        NSApplication.shared.windowsMenu = window
+        return bar
+    }
+}

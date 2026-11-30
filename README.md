@@ -1,5 +1,57 @@
 # leitmotif
 
-Your iMessages on your Mac and your Windows PC, organised into boards.
+Your iMessages on your Mac, organised into boards. A Mac app of its own, built with the command line
+tools (`./build.sh`), that works alongside Oyl.
 
-Nothing works yet: this is the start of the repository.
+**Boards.** A board is a group of chats you name, like School or Family. The window shows your boards side
+by side. Make one with New board, name it (double-click a name to change it), and fill it with Add chats,
+which lists every chat in Messages, the most recent first, with a search. Drag a chat from one board to
+another, or use its right-click menu to move it or take it off. A board's menu moves it left or right, or
+deletes it (its chats stay in Messages). A chat can be on several boards. The boards are kept in
+`~/Library/Application Support/leitmotif/leitmotif.json`.
+
+**New messages.** Each chat on a board has a blue dot and a count when it has messages you haven't read, and
+each board shows its total. A message counts as new when it's from someone else, Messages hasn't marked it
+read, and it came after the last message Messages saw read in that chat. That leaves out tapbacks, group
+renames and old messages left unread forever, which Messages itself doesn't count either. Reading a chat on
+your iPhone clears its mark here within a second or two.
+
+**Opening a chat.** Clicking a chat opens it in Messages, at its newest message.
+
+**Reading Messages.** Apple has no Messages API, so leitmotif reads Messages' own database
+(`~/Library/Messages/chat.db`), only ever reading it, as BlueBubbles does. It looks at the database every
+second and reads it again only when it has changed. Each read opens it, reads, and closes it again, so it never
+holds Messages up. Most message text since macOS 13 is stored in an archived form, which leitmotif reads
+itself.
+
+**Full Disk Access.** macOS keeps Messages' database behind Full Disk Access. Until leitmotif has it, the window
+says so and why, with a button to the right page of System Settings. Your boards are still there to see and
+change, but their chats can't be shown.
+
+**Names.** With your say-so (Use Contacts, in the window or in Settings), leitmotif shows your contacts' names
+instead of their numbers. Without it you see numbers, written the usual way. A group with no name of its own
+is called by its people's names.
+
+**For Oyl.** leitmotif writes a snapshot of your boards for Oyl to read: each board's name and new-message
+count, its chats' ids, names and counts, and when each last changed. It's in
+`~/Library/Application Support/leitmotif/boards.json`, written whole and only when something changes.
+`leitmotif boards --json` prints the same thing, and `leitmotif boards` prints it readably.
+`docs/oyl-integration.md` tells Oyl's agent how to use it, and `docs/oyl-changes.md` keeps a numbered note of
+each change Oyl needs to know about.
+
+**Privacy.** Your messages, names and numbers stay on your devices. leitmotif's logs hold only ids (a chat's
+id is a salted hash, never its number) and counts. Its files are readable by you alone.
+
+**Not yet.** Your PC's page, sending, and the panel beside Messages come next. There will be no reactions,
+edits, unsending, typing indicators or marking as read: those need BlueBubbles' Private API, which needs
+System Integrity Protection off.
+
+## Building and checking
+
+```bash
+./build.sh               # build, install ~/Applications/leitmotif.app, link ~/.local/bin/leitmotif
+./test.sh                # the checks, on a made-up Messages database (never your real one)
+```
+
+Credits: how to read Messages' database and send through it comes from reading BlueBubbles
+(Apache-2.0; see `third_party/`).

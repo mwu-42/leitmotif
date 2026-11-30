@@ -1,0 +1,70 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Attachments for the PC's browser: shown as images, video or sound where a browser on Windows can
+/// play them (an iPhone's HEIC photos made JPEG, a voice message's CAF made M4A), else offered as files.
+enum Attachments {
+    static func kind(mime: String?, uti: String?) -> String {
+        let mime = mime?.lowercased() ?? ""
+        if mime.hasPrefix("image/") || uti.map({ UTType($0)?.conforms(to: .image) ?? false }) == true { return "image" }
+        if mime.hasPrefix("video/") || uti.map({ UTType($0)?.conforms(to: .movie) ?? false }) == true { return "video" }
+        if mime.hasPrefix("audio/") || uti.map({ UTType($0)?.conforms(to: .audio) ?? false }) == true { return "audio" }
+        return "file"
+    }
+
+    /// Browsers on Windows can't show these images: they go as JPEG (PNG where they may be see-through).
+    static func needsImageConversion(mime: String?, uti: String?) -> Bool {
+        let mime = mime?.lowercased() ?? ""
+        let uti = uti?.lowercased() ?? ""
+        return mime.contains("heic") || mime.contains("heif") || mime == "image/tiff" || uti == "public.heic" || uti == "public.heif" || uti == "public.tiff"
+    }
+
+    static func isCAF(mime: String?, uti: String?) -> Bool {
+        uti == "com.apple.coreaudio-format" || mime?.lowercased() == "audio/x-caf"
+    }
+
+    /// An image as JPEG (or PNG when it says it's see-through, as stickers are), turned upright, no
+    /// bigger than `longest`.
+    static func jpeg(_ data: Data, clear seeThrough: Bool = false, longest: Int = 2048) -> (data: Data, type: String)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: longest]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        // HEIC's decoder hands back an alpha channel even for an opaque photo, so only what the file
+        // (or its kind) says counts.
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let clear = seeThrough || properties?[kCGImagePropertyHasAlpha] as? Bool == true
+        let type = clear ? UTType.png : UTType.jpeg
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return (out as Data, clear ? "image/png" : "image/jpeg")
+    }
+
+    /// The response for an attachment's file: as it is, or converted for the browser. `audio` converts a
+    /// CAF file to M4A (the app's is `afconvert`); nil leaves it as it is.
+    static func response(for file: AttachmentFile, audio: ((URL) -> Data?)? = nil) -> WebResponse {
+        guard let data = try? Data(contentsOf: file.url) else { return .text(404, "Not on this Mac (not downloaded yet?)") }
+        if needsImageConversion(mime: file.mime, uti: file.uti),
+           let converted = jpeg(data, clear: file.mime?.contains("sequence") == true || file.uti?.contains("sequence") == true) {
+            return WebResponse(status: 200, type: converted.type, body: converted.data)
+        }
+        if isCAF(mime: file.mime, uti: file.uti), let audio, let converted = audio(file.url) {
+            return WebResponse(status: 200, type: "audio/mp4", body: converted)
+        }
+        let type = file.mime ?? file.uti.flatMap { UTType($0)?.preferredMIMEType } ?? "application/octet-stream"
+        // Only kinds a page can't run as script go out as themselves.
+        let safe = ["image/", "video/", "audio/"].contains { type.hasPrefix($0) } && !type.contains("svg")
+        return WebResponse(status: 200, type: safe ? type : "application/octet-stream", body: data)
+    }
+
+    /// A file name safe to put in a folder: no folders of its own, nothing hidden, not too long.
+    static func safeName(_ name: String) -> String {
+        var cleaned = (name as NSString).lastPathComponent.filter { !"/\\:\0".contains($0) && !$0.isNewline }
+        while cleaned.hasPrefix(".") { cleaned.removeFirst() }
+        if cleaned.count > 120 { cleaned = String(cleaned.suffix(120)) }
+        return cleaned.isEmpty ? "attachment" : cleaned
+    }
+}
