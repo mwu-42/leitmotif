@@ -18,13 +18,15 @@ enum LeitmotifApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let library = Library(runner: Osascript())
-    lazy var model = AppModel(library: library)
+    lazy var web = WebController(library: library)
+    lazy var model = AppModel(library: library, web: web)
     private var window: NSWindow?
     private var tick: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         library.audioConverter = Osascript.m4a
         model.start()
+        web.start()
         library.refresh(force: true)
         let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.library.refresh() } }
         tick.tolerance = 0.3
@@ -64,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 @MainActor
 final class AppModel: ObservableObject {
     let library: Library
+    /// The PC page (none when drawing the window offscreen).
+    let web: WebController?
     @Published var contacts: CNAuthorizationStatus
     @Published var sheet: Sheet?
     @Published var renaming: String?
@@ -80,8 +84,9 @@ final class AppModel: ObservableObject {
 
     private var observers: [Any] = []
 
-    init(library: Library, contacts: CNAuthorizationStatus = CNContactStore.authorizationStatus(for: .contacts)) {
+    init(library: Library, web: WebController? = nil, contacts: CNAuthorizationStatus = CNContactStore.authorizationStatus(for: .contacts)) {
         self.library = library
+        self.web = web
         self.contacts = contacts
     }
 

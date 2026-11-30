@@ -18,7 +18,12 @@ Private API. It's integrable with Oyl (the owner's notch app at `~/Oyl`) the way
 ./test.sh && export LEITMOTIF_HOME=/tmp/lm LEITMOTIF_CHATDB=/tmp/lm/chat.db
 build/test/leitmotif-tests --demo          # a synthetic chat.db and three boards in /tmp/lm
 leitmotif __snapshot /tmp/b.png [boards|settings|add:<n>] [dark] [contacts]
+leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real server on 127.0.0.1, a web view paired through the real route
 ```
+
+- The PC page listens on the tailnet IPv4 only (`WebController`, port 47670 exactly), never on all
+  interfaces. Try it only on 127.0.0.1 with scratch data (`__snapshot web`, or the tests); never print the
+  tailnet address or name it finds.
 
 - Build with the command line tools' `swiftc` only. No Xcode project, no packages. For a quick compile
   check that installs nothing: `swiftc -Onone -swift-version 5 -parse-as-library -target

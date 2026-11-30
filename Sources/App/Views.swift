@@ -406,11 +406,68 @@ struct SettingsView: View {
                     Button("Open Contacts settings") { model.openContactsSettings() }
                 }
             }
+            if let web = model.web { PCSection(web: web) }
             Spacer(minLength: 0)
         }
         .padding(18)
         .frame(width: 460)
         .frame(minHeight: 300)
+    }
+
+    /// Serving the boards to the owner's PC, over their tailnet.
+    struct PCSection: View {
+        @ObservedObject var web: WebController
+
+        var body: some View {
+            Section(title: "Your PC") {
+                Toggle("Show your boards on your PC, in a browser", isOn: Binding(get: { web.isOn }, set: { web.isOn = $0 }))
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                Text("Only your own devices on Tailscale can reach it, and only a browser you've paired here. Your messages go nowhere else.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if web.isOn {
+                    Row(symbol: web.status.hasPrefix("On") ? "checkmark.circle.fill" : "exclamationmark.circle", tint: web.status.hasPrefix("On") ? .green : .orange,
+                        text: web.status)
+                    if let address = web.address {
+                        HStack(spacing: 8) {
+                            Text(address).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                            Button("Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(address, forType: .string)
+                            }
+                        }
+                        if let numeric = web.numericAddress, numeric != address {
+                            Text("or " + numeric).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                    if let pairing = web.pairing {
+                        if let paired = pairing.paired {
+                            Row(symbol: "checkmark.circle.fill", tint: .green, text: "Paired: \(paired).")
+                        } else {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(pairing.code.prefix(3) + " " + pairing.code.suffix(3))
+                                    .font(.system(size: 28, weight: .semibold, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .accessibilityLabel("Pairing code " + pairing.code.map(String.init).joined(separator: " "))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Open the address on your PC and type this code.").font(.system(size: 12))
+                                    Text("It works once, for five minutes.").font(.system(size: 11)).foregroundStyle(.secondary)
+                                }
+                            }
+                            Button("Stop pairing") { web.stopPairing() }
+                        }
+                    } else {
+                        Button("Pair a browser") { web.pair() }.disabled(web.address == nil)
+                    }
+                    if !web.browsers.isEmpty {
+                        let names = web.browsers.map { $0.name + ", since " + $0.paired.formatted(date: .abbreviated, time: .omitted) }
+                        Text("Paired: " + names.joined(separator: "; ")).font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Forget paired browsers") { web.forgetBrowsers() }
+                    }
+                }
+            }
+        }
     }
 
     struct Section<Content: View>: View {

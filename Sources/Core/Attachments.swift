@@ -46,6 +46,14 @@ enum Attachments {
     /// The response for an attachment's file: as it is, or converted for the browser. `audio` converts a
     /// CAF file to M4A (the app's is `afconvert`); nil leaves it as it is.
     static func response(for file: AttachmentFile, audio: ((URL) -> Data?)? = nil) -> WebResponse {
+        var response = made(for: file, audio: audio)
+        // An attachment never changes under its id: the owner's browser may keep it, so a chat's
+        // photos aren't fetched again each time a message comes in.
+        if response.status == 200 { response.headers["Cache-Control"] = "private, max-age=604800, immutable" }
+        return response
+    }
+
+    private static func made(for file: AttachmentFile, audio: ((URL) -> Data?)?) -> WebResponse {
         guard let data = try? Data(contentsOf: file.url) else { return .text(404, "Not on this Mac (not downloaded yet?)") }
         if needsImageConversion(mime: file.mime, uti: file.uti),
            let converted = jpeg(data, clear: file.mime?.contains("sequence") == true || file.uti?.contains("sequence") == true) {

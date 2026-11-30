@@ -39,10 +39,23 @@ count, its chats' ids, names and counts, and when each last changed. It's in
 `docs/oyl-integration.md` tells Oyl's agent how to use it, and `docs/oyl-changes.md` keeps a numbered note of
 each change Oyl needs to know about.
 
+**Your PC.** Turn on "Show your boards on your PC" in Settings, and leitmotif serves a page with the same
+boards to your Windows PC: open the address Settings shows (your Mac's Tailscale name, or its Tailscale
+address, on port 47670) in any browser. Nothing is installed on the PC. leitmotif listens on your Mac's
+tailnet address only, never on its other networks, so only your own devices on Tailscale can reach it. The
+first time, the page asks for a code: choose Pair a browser in Settings and type the six digits it shows
+(they work once, for five minutes, five tries). The browser then keeps a key of its own; Forget paired
+browsers takes them all away. On the page, the boards sit side by side as on the Mac, with the same marks.
+Click a chat to read it beside them, photos and videos shown (iPhone photos made JPEG and voice messages
+made M4A, so Windows can show and play them), and other files to download. New messages arrive within a
+few seconds. You can reply from the page, and attach files. Only chats on your boards are reachable from the
+page. Reading a chat there doesn't mark it read in Messages (that needs the Private API). The setting is off
+until you turn it on, and the page stops when Tailscale isn't running.
+
 **Privacy.** Your messages, names and numbers stay on your devices. leitmotif's logs hold only ids (a chat's
 id is a salted hash, never its number) and counts. Its files are readable by you alone.
 
-**Not yet.** Your PC's page, sending, and the panel beside Messages come next. There will be no reactions,
+**Not yet.** Replying from the Mac's own window, and the panel beside Messages, come next. There will be no reactions,
 edits, unsending, typing indicators or marking as read: those need BlueBubbles' Private API, which needs
 System Integrity Protection off.
 

@@ -20,6 +20,9 @@ enum Picture {
             let library = Library(runner: DryRun())
             library.refresh(force: true)
             RunLoop.main.run(until: Date().addingTimeInterval(1))
+            if mode == "web" || mode == "web-chat" {
+                return WebPicture.run(library: library, file: file, chat: mode == "web-chat", dark: arguments.contains("dark"))
+            }
             let model = AppModel(library: library, contacts: arguments.contains("contacts") ? .notDetermined : .authorized)
             let root: AnyView
             var size = NSSize(width: 1100, height: 640)
