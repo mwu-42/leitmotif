@@ -2,7 +2,7 @@ import AppKit
 
 // leitmotif's icon: a mark made from the lower half of 易 ("change", the character on dredg's album Leitmotif),
 // its 勿: a stroke across, turning down at its right end, and four sweeps hanging from it, arcs of one ellipse
-// after another (a motif, repeating). White ink on black paper, in black and white only. Drawn at 1024 points; make.sh makes the .icns from it.
+// after another (a motif, repeating), all one weight, their tips in a line. White ink on black paper, in black and white only. Drawn at 1024 points; make.sh makes the .icns from it.
 
 let weight: CGFloat = 58
 var shapes: [CGPath] = []  // filled one by one, so where they overlap stays white
@@ -15,29 +15,20 @@ across.move(to: CGPoint(x: left, y: 0))
 across.addLine(to: CGPoint(x: right, y: 0))
 stroke(across)
 
-// The sweeps: from the foot, down and away to the left, along similar ellipses about a point off to the
-// left, tapering to a rounded tip.
-let centre = CGPoint(x: -110, y: 0)
-func sweep(across rx: CGFloat, to end: CGFloat) {
-    let ry = rx * 0.65, taper: CGFloat = 0.72, steps = 160
-    var upper: [CGPoint] = [], lower: [CGPoint] = []
-    for i in 0...steps {
-        let t = CGFloat(i) / CGFloat(steps), a = end * t
-        let p = CGPoint(x: centre.x + rx * cos(a), y: centre.y + ry * sin(a))
-        let d = CGPoint(x: -rx * sin(a), y: ry * cos(a)), length = hypot(d.x, d.y)
-        let half = weight * (1 - taper * pow(t, 1.4)) / 2
-        upper.append(CGPoint(x: p.x - d.y / length * half, y: p.y + d.x / length * half))
-        lower.append(CGPoint(x: p.x + d.y / length * half, y: p.y - d.x / length * half))
-    }
-    let shape = CGMutablePath()
-    shape.addLines(between: upper + lower.reversed())
-    shape.closeSubpath()
-    shapes.append(shape)
-    let tip = CGPoint(x: (upper.last!.x + lower.last!.x) / 2, y: (upper.last!.y + lower.last!.y) / 2), r = weight * (1 - taper) / 2
-    shapes.append(CGPath(ellipseIn: CGRect(x: tip.x - r, y: tip.y - r, width: 2 * r, height: 2 * r), transform: nil))
+// The sweeps: from the stroke across, down and away to the left, along similar ellipses about a point off to the
+// left, each as far round as it takes to end on the same upright line as the others.
+let centre = CGPoint(x: -110, y: 0), tips: CGFloat = -40
+func sweep(across rx: CGFloat) {
+    let ry = rx * 0.8, end = -acos((tips - centre.x) / rx), steps = 160
+    let arc = CGMutablePath()
+    arc.addLines(between: (0...steps).map { i in
+        let a = end * CGFloat(i) / CGFloat(steps)
+        return CGPoint(x: centre.x + rx * cos(a), y: centre.y + ry * sin(a))
+    })
+    stroke(arc)
 }
 let outer = right - centre.x, inner = left - centre.x
-for i in 0..<4 { sweep(across: outer - CGFloat(i) * (outer - inner) / 3, to: -(i == 0 ? 78 : 70) * .pi / 180) }
+for i in 0..<4 { sweep(across: outer - CGFloat(i) * (outer - inner) / 3) }
 
 let size: CGFloat = 1024
 let image = NSImage(size: NSSize(width: size, height: size))
