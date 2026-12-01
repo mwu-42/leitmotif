@@ -223,14 +223,12 @@ final class Library: ObservableObject {
 
     /// Moves `chat` from one cluster to another (or to one of its sub-clusters) in one change, so Oyl never
     /// sees it in both.
-    /// Dropped `onto` a chat in that list, it takes its place (after it when it comes from further up the same
-    /// list, before it otherwise); else it goes at the end.
-    func move(chat: String, from: String, to: String, sub: String? = nil, onto other: String? = nil) {
+    /// It goes at `index` in that list once it's out of it (nil: at its end).
+    func move(chat: String, from: String, to: String, sub: String? = nil, at index: Int? = nil) {
         change { store in
             guard let target = store.clusters.firstIndex(where: { $0.id == to }) else { return }
-            let at = other.flatMap { store.clusters[target].chats(in: sub).firstIndex(of: $0) }
             if from != to, let source = store.clusters.firstIndex(where: { $0.id == from }) { Self.take(chat, from: &store.clusters[source]) }
-            Self.place(chat, in: &store.clusters[target], sub: sub, at: at)
+            Self.place(chat, in: &store.clusters[target], sub: sub, at: index)
         }
     }
 

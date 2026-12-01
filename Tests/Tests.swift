@@ -522,14 +522,14 @@ enum Tests {
         let entry = Snapshot.read(snapshotURL)?.clusters.first
         check(entry?.chats.count == 2 && entry?.subclusters?.first?.chats == [study.id, alex.id] && entry?.unread == library.chats(on: fam).reduce(0) { $0 + $1.unread },
               "the snapshot keeps every chat in the cluster's own list (Oyl's counts unchanged), and says which are in each sub-cluster")
-        library.move(chat: alex.id, from: family, to: family, sub: group, onto: study.id)
-        check(library.store.clusters[0].subclusters[0].chats == [alex.id, study.id], "a chat dragged up onto another takes its place")
-        library.move(chat: alex.id, from: family, to: family, sub: group, onto: study.id)
-        check(library.store.clusters[0].subclusters[0].chats == [study.id, alex.id], "and dragged down onto it, its place after it")
-        library.move(chat: alex.id, from: family, to: family, onto: nil)
-        library.move(chat: alex.id, from: family, to: family, sub: group, onto: study.id)
+        library.move(chat: alex.id, from: family, to: family, sub: group, at: 0)
+        check(library.store.clusters[0].subclusters[0].chats == [alex.id, study.id], "a chat moved up its list")
+        library.move(chat: alex.id, from: family, to: family, sub: group, at: 1)
+        check(library.store.clusters[0].subclusters[0].chats == [study.id, alex.id], "and back down (its place counted without it)")
+        library.move(chat: alex.id, from: family, to: family)
+        library.move(chat: alex.id, from: family, to: family, sub: group, at: 0)
         check(library.store.clusters[0].subclusters[0].chats == [alex.id, study.id] && library.store.clusters[0].chats.isEmpty,
-              "from the cluster's own list onto a chat in a sub-cluster: in before it")
+              "from the cluster's own list into a sub-cluster, at its front")
         library.move(chat: alex.id, from: family, to: family, sub: group)
         let second = library.addSubcluster(named: "Cousins", in: family)
         library.move(sub: second, in: family, to: 0)

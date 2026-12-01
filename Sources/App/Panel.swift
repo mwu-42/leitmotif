@@ -77,6 +77,7 @@ final class PanelController {
         notch.stays = false
         notch.hovering = false
         notch.near = false
+        notch.rearrange.cancel()
         notch.expanded = nil
         notch.closedSubs = []
         spread = false
@@ -154,7 +155,7 @@ final class PanelController {
             } else {
                 pointedAt = nil
             }
-        } else if !notch.stays, let open {
+        } else if !notch.stays, notch.rearrange.drag == nil, let open {
             if open.insetBy(dx: -10, dy: -10).contains(pointer) || reach.contains(pointer) {
                 leftAt = nil
             } else if let leftAt {
@@ -167,7 +168,8 @@ final class PanelController {
         layout(tab, popped, open)
         // Only where the notch is drawn takes clicks; its window's empty corners let them through.
         let shown = notch.isOpen ? (open ?? popped) : notch.hovering ? popped : near ? tab : .zero
-        let ignores = !shown.insetBy(dx: -2, dy: -2).contains(pointer)
+        // (All of it while something's dragged in the drawer, so the drag isn't lost past its edge.)
+        let ignores = notch.rearrange.drag == nil && !shown.insetBy(dx: -2, dy: -2).contains(pointer)
         if panel?.ignoresMouseEvents != ignores { panel?.ignoresMouseEvents = ignores }
     }
 
@@ -254,6 +256,8 @@ final class NotchModel: ObservableObject {
     @Published var expanded: String?
     @Published var closedSubs: Set<String> = []
     @Published var rects = Rects()
+    /// Rearranging the drawer by dragging.
+    let rearrange = Rearrange()
     var toggled: () -> Void = {}
     /// A chat was chosen in it: it folds.
     var chose: () -> Void = {}
@@ -381,14 +385,23 @@ struct Drawer: View {
                         Text("No clusters yet. Make one in leitmotif's window.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     ForEach(library.store.clusters) { cluster in
-                        ClusterStack(notch: notch, model: model, library: library, cluster: cluster, columns: columns, faces: faces)
+                        ClusterStack(notch: notch, rearrange: notch.rearrange, model: model, library: library, cluster: cluster, columns: columns, faces: faces)
                     }
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 20)
+                .coordinateSpace(.named(Rearrange.space))
+                .overlay(alignment: .topLeading) {
+                    LiftedCopy(rearrange: notch.rearrange, lifted: notch.rearrange.lifted, notch: notch, model: model, library: library, columns: columns, faces: faces)
+                }
+                // Rearranging: alongside the faces' clicks, so a click still opens a chat.
+                .simultaneousGesture(DragGesture(minimumDistance: 4, coordinateSpace: .named(Rearrange.space))
+                    .onChanged { notch.rearrange.moved(to: $0.location, from: $0.startLocation) }
+                    .onEnded { _ in notch.rearrange.ended(library: library) })
             }
             .scrollIndicators(.never)
         }
+        .onDisappear { notch.rearrange.cancel() }
     }
 }
 
@@ -397,6 +410,7 @@ struct Drawer: View {
 /// cluster) its sub-clusters, each stacked in turn.
 struct ClusterStack: View {
     @ObservedObject var notch: NotchModel
+    @ObservedObject var rearrange: Rearrange
     let model: AppModel
     @ObservedObject var library: Library
     let cluster: Cluster
@@ -404,8 +418,9 @@ struct ClusterStack: View {
     var sub: Subcluster? = nil
     let columns: Int
     let faces: Namespace.ID
+    /// The lifted copy of a sub-cluster being dragged (not laid out among the rest).
+    var copy = false
     @Local private var hovering = false
-    @Local private var dropping = false
 
     static let spread = Animation.spring(response: 0.42, dampingFraction: 0.78)
     static let pile = 4
@@ -413,11 +428,23 @@ struct ClusterStack: View {
     var id: String { sub?.id ?? cluster.id }
     var name: String { sub?.name ?? cluster.name }
     var isSpread: Bool { sub.map { !notch.closedSubs.contains($0.id) } ?? (notch.expanded == cluster.id) }
+    var place: Rearrange.Place { Rearrange.Place(cluster: cluster.id, sub: sub?.id) }
+    var subs: Rearrange.Place { Rearrange.Place(cluster: cluster.id, subs: true) }
+    /// Where it's kept for rearranging: spread, as somewhere chats (or, a cluster, its sub-clusters) go; folded,
+    /// as a pile to drop onto; a sub-cluster, as one of its cluster's.
+    var spots: [Rearrange.Spot] {
+        if copy { return [] }
+        var spots: [Rearrange.Spot] = [isSpread ? .list(sub == nil ? subs : place) : .pile(place)]
+        if let sub { spots.append(.item(subs, sub.id)) }
+        return spots
+    }
+
     var body: some View {
         // What's spread out shows only its own chats (its sub-clusters stack below them); the pile, all of them.
         let own = library.chats(on: cluster, sub: sub?.id)
         let all = sub == nil ? library.chats(on: cluster) : own
         let unread = all.reduce(0) { $0 + $1.unread }
+        let draggingChat = rearrange.drag.map { !$0.isSub } ?? false
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 if sub != nil { Image(systemName: "folder").font(.system(size: 9)).foregroundStyle(.tertiary) }
@@ -429,22 +456,34 @@ struct ClusterStack: View {
                     .foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(isSpread ? 90 : 0))
             }
-            if all.isEmpty {
+            if all.isEmpty, !(isSpread && draggingChat) {
                 Text("No chats in it yet.").font(.system(size: 10)).foregroundStyle(.secondary)
             } else if isSpread {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(stride(from: 0, to: own.count, by: columns)), id: \.self) { start in
-                        HStack(alignment: .top, spacing: 2) {
-                            ForEach(Array(own[start..<min(start + columns, own.count)].enumerated()), id: \.element.id) { offset, chat in
-                                Face(notch: notch, model: model, library: library, chat: chat, cluster: cluster, sub: sub?.id, faces: faces, key: id + "/" + chat.id)
-                                    .transition(.scale(scale: 0.6).combined(with: .opacity).animation(Self.spread.delay(Double(start + offset) * 0.025)))
+                    let shown = rearrange.shown(own.map(\.id), in: place)
+                    if !shown.isEmpty || draggingChat {
+                        FaceGrid(columns: columns) {
+                            ForEach(Array(shown.enumerated()), id: \.element) { index, id in
+                                if let id, let chat = library.chat(id) {
+                                    Face(notch: notch, model: model, library: library, chat: chat, place: place, faces: faces, key: self.id + "/" + id, copy: copy)
+                                        .transition(.scale(scale: 0.6).combined(with: .opacity).animation(Self.spread.delay(Double(index) * 0.025)))
+                                } else {
+                                    Color.clear.frame(width: Face.cell, height: rearrange.drag?.size.height ?? Face.cell).spots(copy ? [] : [.gap], in: rearrange)
+                                }
                             }
                         }
+                        // Room to drop into, while a chat's dragged and its own list is empty.
+                        .frame(minHeight: draggingChat && shown.isEmpty ? 44 : 0, alignment: .topLeading)
+                        .spots(copy || sub != nil ? [] : [.list(place)], in: rearrange)
                     }
                     if sub == nil {
-                        ForEach(cluster.subclusters) { inner in
-                            ClusterStack(notch: notch, model: model, library: library, cluster: cluster, sub: inner, columns: columns, faces: faces)
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        ForEach(rearrange.shown(cluster.subclusters.map(\.id), in: subs), id: \.self) { id in
+                            if let id, let inner = cluster.subclusters.first(where: { $0.id == id }) {
+                                ClusterStack(notch: notch, rearrange: rearrange, model: model, library: library, cluster: cluster, sub: inner, columns: columns, faces: faces)
+                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                            } else {
+                                Color.clear.frame(height: rearrange.drag?.size.height ?? 0).spots([.gap], in: rearrange)
+                            }
                         }
                     }
                 }
@@ -455,7 +494,7 @@ struct ClusterStack: View {
                         FaceCircle(library: library, chat: chat, size: 28)
                             .overlay(Circle().strokeBorder(NotchView.colour, lineWidth: 1.5))
                             .overlay(alignment: .topTrailing) { if chat.unread > 0 { Circle().fill(Theme.unread).frame(width: 8, height: 8) } }
-                            .matchedGeometryEffect(id: id + "/" + chat.id, in: faces)
+                            .modifier(Matched(id: id + "/" + chat.id, in: faces, on: !copy))
                             .zIndex(Double(Self.pile - index))
                     }
                     if all.count > Self.pile {
@@ -466,16 +505,12 @@ struct ClusterStack: View {
         }
         .padding(sub == nil ? 11 : 8)
         .background(RoundedRectangle(cornerRadius: sub == nil ? 13 : 10).fill(Color.primary.opacity(hovering || isSpread ? 0.07 : 0.04)))
-        .overlay(RoundedRectangle(cornerRadius: sub == nil ? 13 : 10).strokeBorder(Color.accentColor, lineWidth: dropping ? 2 : 0))
-        .scaleEffect(hovering && !isSpread ? 1.015 : 1)
+        // A pile something's dragged over, ready to take it.
+        .overlay(RoundedRectangle(cornerRadius: sub == nil ? 13 : 10).strokeBorder(Color.accentColor, lineWidth: rearrange.drag?.pile == place && !copy ? 2 : 0))
+        .scaleEffect((hovering && !isSpread) || (rearrange.drag?.pile == place && !copy) ? 1.03 : 1)
+        .animation(Rearrange.glide, value: rearrange.drag?.pile == place)
         .contentShape(RoundedRectangle(cornerRadius: 13))
-        // Dragged to another place among its kind; a chat dropped on it goes in at the end, a sub-cluster takes this one's place.
-        .draggable(sub.map { Drop.sub + cluster.id + "|" + $0.id } ?? Drop.cluster + cluster.id) {
-            DragChip(name: name, symbol: sub == nil ? "rectangle.split.3x1" : "folder")
-        }
-        .dropDestination(for: String.self) { items, _ in
-            Drop.take(items, into: cluster, at: library.store.clusters.firstIndex { $0.id == cluster.id } ?? 0, sub: sub?.id, library: library)
-        } isTargeted: { dropping = $0 }
+        .spots(spots, in: rearrange)
         .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
         .onTapGesture {
             withAnimation(Self.spread) {
@@ -494,6 +529,17 @@ struct ClusterStack: View {
     }
 }
 
+/// A face's place shared with the pile it flows from, but not for a lifted copy (which would take it over).
+struct Matched: ViewModifier {
+    let id: String
+    let `in`: Namespace.ID
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on { content.matchedGeometryEffect(id: id, in: self.in) } else { content }
+    }
+}
+
 /// A chat as a pinned conversation: its round face (a group's photo, or initials), its new messages'
 /// count on it, and its name below. Choosing it opens it in Messages and folds the notch.
 struct Face: View {
@@ -501,14 +547,14 @@ struct Face: View {
     let model: AppModel
     @ObservedObject var library: Library
     let chat: Chat
-    /// Where it is: its cluster, and sub-cluster (nil: the cluster's own).
-    let cluster: Cluster
-    let sub: String?
+    /// The list it's in (for rearranging).
+    let place: Rearrange.Place
     let faces: Namespace.ID
     /// Its place among the faces (a chat may be in more than one cluster).
     let key: String
+    /// The lifted copy of one being dragged.
+    var copy = false
     @Local private var hovering = false
-    @Local private var dropping = false
 
     /// As big as a group chat's faces in Messages.
     static let size: CGFloat = 40
@@ -518,8 +564,7 @@ struct Face: View {
         VStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
                 FaceCircle(library: library, chat: chat, size: Self.size)
-                    .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: dropping ? 2.5 : 0))
-                    .matchedGeometryEffect(id: key, in: faces)
+                    .modifier(Matched(id: key, in: faces, on: !copy))
                 if chat.unread > 0 {
                     Count(chat.unread).overlay(Capsule().strokeBorder(NotchView.colour, lineWidth: 1.5)).scaleEffect(0.85).offset(x: 5, y: -3)
                 }
@@ -536,13 +581,9 @@ struct Face: View {
         .padding(.vertical, 3)
         .frame(width: Self.cell)
         .contentShape(Rectangle())
+        .spots(copy ? [] : [.item(place, chat.id)], in: notch.rearrange)
         .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
         .onTapGesture(perform: choose)
-        // Dragged among the faces: another chat dropped on it takes its place.
-        .draggable(cluster.id + "|" + chat.id) { FaceCircle(library: library, chat: chat, size: Self.size) }
-        .dropDestination(for: String.self) { items, _ in
-            Drop.take(items, into: cluster, at: library.store.clusters.firstIndex { $0.id == cluster.id } ?? 0, sub: sub, onto: chat.id, library: library)
-        } isTargeted: { dropping = $0 }
         .help(chat.unread > 0 ? "\(chat.name): \(chat.unread) new" : chat.name)
         .contextMenu {
             Button("Open in Messages", action: choose)

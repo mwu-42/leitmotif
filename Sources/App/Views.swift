@@ -426,7 +426,8 @@ enum Drop {
             guard parts.count == 2, let source = library.store.clusters.first(where: { $0.id == parts[0] }), source.allChats.contains(parts[1]) else { continue }
             // Already in that list: moved only when it's dropped on another of its chats.
             if source.id == cluster.id, cluster.chats(in: sub).contains(parts[1]), chat == nil || chat == parts[1] { continue }
-            library.move(chat: parts[1], from: source.id, to: cluster.id, sub: sub, onto: chat)
+            // Onto a chat, at its place (so after it, coming from above it in the same list).
+            library.move(chat: parts[1], from: source.id, to: cluster.id, sub: sub, at: chat.flatMap { cluster.chats(in: sub).firstIndex(of: $0) })
             moved = true
         }
         return moved
