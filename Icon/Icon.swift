@@ -2,8 +2,8 @@ import AppKit
 
 // leitmotif's icon: a mark made from 易 ("change", the character on dredg's album Leitmotif). Its 日 is a
 // message bubble with a bar across it; its 勿 is the bubble's foot run on to the right and four sweeps hanging
-// from it, arcs of one ellipse after another (a motif, repeating), the first one the bubble's tail. Ink on paper,
-// in black and white only, signed with a seal. Drawn at 1024 points; make.sh makes the .icns from it.
+// from it, arcs of one ellipse after another (a motif, repeating), the first one the bubble's tail. White ink on
+// black paper, in black and white only, signed with a seal. Drawn at 1024 points; make.sh makes the .icns from it.
 
 let weight: CGFloat = 58
 var shapes: [CGPath] = []  // filled one by one, so where they overlap stays white
@@ -54,26 +54,26 @@ let context = NSGraphicsContext.current!.cgContext
 
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 func grey(_ white: CGFloat, _ alpha: CGFloat = 1) -> CGColor { CGColor(colorSpace: space, components: [white, white, white, alpha])! }
-let ink = grey(0.08)
+let ink = grey(0.95)
 
-// The tile, on Apple's icon grid (824 square, corners about 185): paper, greying a little to the lower right,
-// its rim catching the light.
+// The tile, on Apple's icon grid (824 square, corners about 185): black paper, a little lighter at the upper left,
+// its rim just catching the light.
 let tile = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 186, cornerHeight: 186, transform: nil)
 context.saveGState()
 context.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: grey(0, 0.3))
 context.addPath(tile)
-context.setFillColor(grey(1))
+context.setFillColor(grey(0))
 context.fillPath()
 context.restoreGState()
 context.saveGState()
 context.addPath(tile)
 context.clip()
-let paper = CGGradient(colorsSpace: space, colors: [grey(1), grey(0.91)] as CFArray, locations: nil)!
+let paper = CGGradient(colorsSpace: space, colors: [grey(0.14), grey(0.02)] as CFArray, locations: nil)!
 context.drawLinearGradient(paper, start: CGPoint(x: 300, y: 924), end: CGPoint(x: 724, y: 100), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
 context.restoreGState()
 context.addPath(tile)
 context.setLineWidth(6)
-context.setStrokeColor(grey(1, 0.6))
+context.setStrokeColor(grey(1, 0.12))
 context.strokePath()
 
 // The mark, 600 across at most, centred on its outline.
@@ -96,7 +96,7 @@ context.addPath(CGPath(roundedRect: seal, cornerWidth: 14, cornerHeight: 14, tra
 context.setFillColor(ink)
 context.fillPath()
 context.addPath(CGPath(roundedRect: seal.insetBy(dx: 20, dy: 24), cornerWidth: 12, cornerHeight: 12, transform: nil))
-context.setStrokeColor(grey(0.97))
+context.setStrokeColor(grey(0.04))
 context.setLineWidth(9)
 context.strokePath()
 
