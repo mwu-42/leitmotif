@@ -349,7 +349,7 @@ struct Drawer: View {
             HStack(spacing: 10) {
                 Text("leitmotif").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 Spacer()
-                Button { model.showClusters() } label: { Image(systemName: "rectangle.split.3x1") }
+                Button { model.showClusters() } label: { Image(systemName: "slider.horizontal.3") }
                     .help("Show the clusters' window").accessibilityLabel("Show the clusters' window")
                 Button { notch.toggled() } label: { Image(systemName: notch.stays ? "pin.fill" : "pin") }
                     .help(notch.stays ? "Unpin: fold when the pointer leaves" : "Keep it open").accessibilityLabel(notch.stays ? "Unpin" : "Keep open")
