@@ -4,6 +4,8 @@
 # Usage: ./build.sh               build and install (but not over a running leitmotif)
 #        ./build.sh --replace     build and install over a running leitmotif: it's quit, then reopened
 #                                 behind your work
+#        ./build.sh --update      take in the newest of this copy's branch (git pull), then build and install
+#                                 it over a running leitmotif, as --replace does
 #        ./build.sh --no-install  just build build/leitmotif.app
 #        ./build.sh --without pc|oyl|pc,oyl   leave parts out of the app altogether: the PC page (its web
 #                                 server), or the clusters' snapshot for Oyl (its file and command).
@@ -15,16 +17,23 @@ cd "$(dirname "$0")"
 
 install=yes
 replace=no
+update=no
 without=$(cat .leitmotif-build 2>/dev/null || true)
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-install) install=no ;;
         --replace) replace=yes ;;
+        --update) update=yes ;;
         --without) shift; without="${1:-}"; [[ "$without" == "none" ]] && without=""; printf '%s' "$without" > .leitmotif-build ;;
         *) echo "build.sh: what's $1? (see the top of build.sh)" >&2; exit 2 ;;
     esac
     shift
 done
+# The newest first, then that newest build.sh builds it (which parts are left out is remembered).
+if [[ $update == yes ]]; then
+    git pull --ff-only
+    exec ./build.sh --replace
+fi
 flags=()
 sources=$(find Sources -name '*.swift' | sort)
 case ",$without," in *,pc,*) flags+=(-D LEITMOTIF_NO_PC); sources=$(echo "$sources" | grep -v -E '^Sources/(App/)?PC/') ;; esac
@@ -36,6 +45,9 @@ INSTALLED="$HOME/Applications/leitmotif.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
+# Where it's built from and which commit, so it can say which build it is and look for updates (Updates.swift).
+plutil -insert LeitmotifSource -string "$PWD" "$APP/Contents/Info.plist"
+plutil -insert LeitmotifCommit -string "$(git rev-parse --short HEAD 2>/dev/null || echo unknown)" "$APP/Contents/Info.plist"
 [[ -f Icon/leitmotif.icns ]] || Icon/make.sh
 cp Icon/leitmotif.icns "$APP/Contents/Resources/leitmotif.icns"
 

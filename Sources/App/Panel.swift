@@ -334,6 +334,18 @@ struct NotchView: View {
     }
 }
 
+/// A newer leitmotif's ready: a mark in the notch's head that opens the window, where it says so.
+struct UpdateMark: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if case .behind = model.update, !model.updateLater {
+            Button { model.showClusters() } label: { Image(systemName: "arrow.down.circle") }
+                .help("A newer leitmotif is ready").accessibilityLabel("A newer leitmotif is ready")
+        }
+    }
+}
+
 /// The open notch: the clusters stacked one under another, each a pile of its chats' faces; clicked, one
 /// spreads out (the others stay stacked) to show all its chats.
 struct Drawer: View {
@@ -350,6 +362,7 @@ struct Drawer: View {
             HStack(spacing: 10) {
                 Text("leitmotif").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 Spacer()
+                UpdateMark(model: model)
                 Button { model.showClusters() } label: { Image(systemName: "slider.horizontal.3") }
                     .help("Show the clusters' window").accessibilityLabel("Show the clusters' window")
                 Button { notch.toggled() } label: { Image(systemName: notch.stays ? "pin.fill" : "pin") }

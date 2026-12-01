@@ -27,6 +27,13 @@ struct RootView: View {
                     Button("Not now") { contactsLater = true }
                 }
             }
+            if case let .behind(changes) = model.update, !model.updateLater {
+                Banner(symbol: "arrow.down.circle", title: "A newer leitmotif is ready",
+                       detail: "\(changes) change\(changes == 1 ? "" : "s") since this one. Updating builds it in Terminal, then reopens leitmotif.") {
+                    Button("Update") { model.runUpdate() }
+                    Button("Later") { model.updateLater = true }
+                }
+            }
             if library.store.clusters.isEmpty {
                 NoClusters(model: model, library: library)
             } else {
@@ -98,6 +105,10 @@ struct TopBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Text("leitmotif").font(.system(size: 13, weight: .semibold))
+            if let version = AppModel.version {
+                Text(version).font(.system(size: 11)).foregroundStyle(.tertiary)
+                    .help(AppModel.commit.map { "Built from \($0)" } ?? "")
+            }
             let unread = library.unreadOnClusters
             if unread > 0, library.readable { Text("\(unread) new").font(.system(size: 12)).foregroundStyle(.secondary) }
             Spacer(minLength: 4)
@@ -786,12 +797,35 @@ struct SettingsView: View {
             #if !LEITMOTIF_NO_PC
             if let web = model.web { PCSection(web: web) }
             #endif
+            Section(title: "leitmotif " + (AppModel.version ?? "")) {
+                if AppModel.source == nil {
+                    Text("This build doesn't know the folder it was built from, so it can't look for updates. Build it with ./build.sh.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Toggle("Look for updates once a week", isOn: $library.updates).font(.system(size: 12))
+                    HStack {
+                        Button("Check Now") { model.checkForUpdates() }.disabled(model.checking)
+                        if case .behind = model.update { Button("Update") { model.runUpdate() } }
+                        Text(updateStatus).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
+            }
             Spacer(minLength: 0)
         }
         .toggleStyle(.checkbox)
         .padding(18)
         .frame(width: 460)
         .frame(minHeight: 300)
+    }
+
+    private var updateStatus: String {
+        if model.checking { return "Looking…" }
+        switch model.update {
+        case nil: return AppModel.commit.map { "Built from \($0)." } ?? ""
+        case .upToDate: return "Up to date."
+        case let .behind(changes): return "\(changes) change\(changes == 1 ? "" : "s") to take in."
+        case let .failed(why): return "Couldn't look: \(why)."
+        }
     }
 
     #if !LEITMOTIF_NO_PC

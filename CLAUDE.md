@@ -55,7 +55,8 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
   - `Library.swift`: the model the app, the PC page and the tests share: clusters, chats, sending, the snapshot.
   - `Store.swift` (`leitmotif.json`, paths, ids), `Snapshot.swift` (`clusters.json`, what Oyl reads).
   - `Sender.swift` (AppleScript plans, with `DryRun`), `Spawn.swift` (runs a program with its arguments
-    byte for byte), `Attachments.swift` (kinds, safe names, small photos).
+    byte for byte), `Attachments.swift` (kinds, safe names, small photos), `Updates.swift` (is this copy of
+    the source behind the branch it follows: `git fetch`, then a count).
 - `Sources/App`: `Main.swift` (the app, or a subcommand), `App.swift`, the window (`Views.swift`), the reply
   sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`), Messages' list scrolled to a chat
   (`MessagesSidebar.swift`, through Accessibility), the clusters' window docked over that list
@@ -100,7 +101,7 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
 
 These are the owner's rules for this repo; on a fork, follow its owner's.
 
-- The GitHub repo is **private** (it's about the owner's messages).
+- The GitHub repo is **public** (the owner made it so). It's still never to hold anything of their messages.
 - Never commit a `chat.db`, an export, contacts, or test data made from real messages.
 - Work on `dev`; keep `main` a fast-forward of it. After each piece of work that builds and passes
   its tests: commit to `dev` and push, then
@@ -110,6 +111,11 @@ These are the owner's rules for this repo; on a fork, follow its owner's.
 - Scan each diff for secrets before committing: tailnet addresses (`100.64.0.0/10`), `ts.net`
   names, `@` addresses, codes and keys.
 - In replies to the owner, put 📦 after a commit, with its short hash.
+- **Versions.** The version is `CFBundleShortVersionString` in `Info.plist` (shown beside the name in the
+  window, and in Settings); build.sh writes in the commit and the source folder (`LeitmotifCommit`,
+  `LeitmotifSource`). A release is a tag on `main`, `v<version>` (`git tag v1.1 && git push origin v1.1`),
+  after raising the version. People are told of updates by commits on the branch their copy follows, not by
+  tags: at most once a week by itself, or when they press Check Now; `./build.sh --update` takes them in.
 - Keep `README.md` short: an install guide for agents first, then a few lines on what it does (the owner's
   wish, 2026-11-30). How things work in detail belongs in code comments and here, not there.
 

@@ -42,6 +42,7 @@ enum Tests {
         store()
         parsing()
         sendPlans()
+        updates()
         await sending()
         await reading()
         await library()
@@ -136,6 +137,27 @@ enum Tests {
 
     // MARK: Store
 
+    /// Looking for updates, on copies of a repository made here (no network, none of the owner's git settings).
+    static func updates() {
+        let origin = scratch.appendingPathComponent("updates/origin"), copy = scratch.appendingPathComponent("updates/copy")
+        @discardableResult func git(_ arguments: [String], in folder: URL? = nil) -> Bool {
+            let setup = ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "/usr/bin/git",
+                         "-c", "user.name=tests", "-c", "user.email=tests", "-c", "commit.gpgsign=false"] + (folder.map { ["-C", $0.path] } ?? [])
+            return (try? Spawn.run("/usr/bin/env", setup + arguments, wait: 20))?.status == 0
+        }
+        let made = git(["init", "-q", "-b", "main", origin.path]) && git(["commit", "-q", "--allow-empty", "-m", "one"], in: origin)
+            && git(["clone", "-q", origin.path, copy.path])
+        check(made, "a repository and a copy of it made to look at")
+        check(Updates.check(copy) == .upToDate, "a copy with nothing new is up to date")
+        git(["commit", "-q", "--allow-empty", "-m", "two"], in: origin)
+        git(["commit", "-q", "--allow-empty", "-m", "three"], in: origin)
+        check(Updates.check(copy) == .behind(2), "a copy two commits behind where it came from says so")
+        if case .failed = Updates.check(scratch.appendingPathComponent("updates/nowhere")) {} else { check(false, "no copy there: it can't look") }
+        let now = Date()
+        check(Updates.due(after: nil, now: now) && !Updates.due(after: now.addingTimeInterval(-3 * 86400), now: now)
+              && Updates.due(after: now.addingTimeInterval(-8 * 86400), now: now), "it looks by itself once a week")
+    }
+
     static func store() {
         let url = scratch.appendingPathComponent("store-test/leitmotif.json")
         var made = StoreFile.fresh()
@@ -153,7 +175,7 @@ enum Tests {
         let older = Data(#"{"leitmotif": 1, "salt": "abc", "clusters": [{"id": "b1", "name": "School", "chats": ["c1"]}], "later": true}"#.utf8)
         try? older.write(to: url)
         let tolerant = StoreFile.loadOrCreate(at: url)
-        check(tolerant.salt == "abc" && tolerant.clusters.first?.chats == ["c1"] && tolerant.panel && !tolerant.web && !tolerant.introduced, "a store missing fields (or with new ones) keeps its clusters and salt")
+        check(tolerant.salt == "abc" && tolerant.clusters.first?.chats == ["c1"] && tolerant.panel && !tolerant.web && !tolerant.introduced && tolerant.updates && tolerant.checkedUpdates == nil, "a store missing fields (or with new ones) keeps its clusters and salt")
         // From before clusters had their name: "boards" in leitmotif.json, and boards.json beside it.
         let named = scratch.appendingPathComponent("renamed", isDirectory: true)
         try? FileManager.default.createDirectory(at: named, withIntermediateDirectories: true)

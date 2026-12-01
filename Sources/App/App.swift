@@ -1,5 +1,6 @@
 import AppKit
 import Contacts
+import os
 import SwiftUI
 
 /// The app: the clusters' window, kept up to date from Messages (looked at each second, read when it's
@@ -64,12 +65,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         web.start()
         #endif
         panel.start()
+        // A newer leitmotif looked for once a week: soon after launch, then every few hours to see if it's time.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.model.checkIfDue() }
+        let weekly = Timer(timeInterval: 6 * 3600, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.model.checkIfDue() } }
+        weekly.tolerance = 600
+        RunLoop.main.add(weekly, forMode: .common)
         // How to use it, till it's been read (shown with the window).
         if !library.introduced { model.sheet = .intro }
         // The window once leitmotif is first in front (`applicationDidBecomeActive`): at once when it's opened,
         // but not when it's reopened behind the owner's work (./build.sh --replace), where it would sit over
         // Messages unasked.
         if NSApp.isActive { showWindow() }
+    }
+
+    /// The menu's Check for Updates…: Settings, looking.
+    @objc func checkForUpdates(_ sender: Any?) {
+        showWindow()
+        model.sheet = .settings
+        model.checkForUpdates()
     }
 
     /// First in front: the window, which hasn't been made yet.
@@ -154,6 +167,11 @@ final class AppModel: ObservableObject {
     @Published var renaming: String?
     /// Over Messages' list (its own window buttons hidden).
     @Published var docked = false
+    /// How the last look for a newer leitmotif went (nil: not looked since launch), and whether it's looking.
+    @Published var update: Updates.Outcome?
+    @Published var checking = false
+    /// The window's note of an update put off ("Later") till the next look.
+    @Published var updateLater = false
     /// Brings the clusters' window up (from the panel beside Messages).
     var showClusters: () -> Void = {}
     /// Tells the panel its setting changed.
@@ -275,6 +293,46 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// This build: its version, the commit it was built from, and the folder (a git copy) it was built from,
+    /// all written in by build.sh (none when it's drawn offscreen by a bare binary).
+    nonisolated static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+    nonisolated static let commit = Bundle.main.infoDictionary?["LeitmotifCommit"] as? String
+    nonisolated static let source = (Bundle.main.infoDictionary?["LeitmotifSource"] as? String).map { URL(fileURLWithPath: $0, isDirectory: true) }
+    private static let log = Logger(subsystem: "local.leitmotif", category: "updates")
+
+    /// Looks for a newer leitmotif now (asked for, or once a week).
+    func checkForUpdates() {
+        guard let source = Self.source, !checking else { return }
+        checking = true
+        library.checkedUpdates = Date()
+        Task.detached(priority: .utility) {
+            let outcome = Updates.check(source)
+            await MainActor.run {
+                self.checking = false
+                self.update = outcome
+                self.updateLater = false
+                Self.log.notice("Looked for updates: \(String(describing: outcome), privacy: .public)")
+            }
+        }
+    }
+
+    /// Looks if it's been a week (and that's wanted).
+    func checkIfDue() { if library.updates, Updates.due(after: library.checkedUpdates) { checkForUpdates() } }
+
+    /// The update, in Terminal where it can be watched: the newest source pulled, built and put in this one's
+    /// place (`./build.sh --update`, which quits and reopens leitmotif).
+    func runUpdate() {
+        guard let source = Self.source else { return }
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("leitmotif-update.command")
+        let folder = "'" + source.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let text = "#!/bin/bash\n# leitmotif's update: its newest source, built and put in place of this one.\ncd \(folder) && ./build.sh --update\n"
+        do {
+            try Data(text.utf8).write(to: script)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        } catch { return Self.log.error("Couldn't write the update's script") }
+        NSWorkspace.shared.open(script)
+    }
+
     func openFullDiskAccess() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
     }
@@ -290,6 +348,7 @@ enum Menus {
         let bar = NSMenu()
         let app = NSMenu()
         app.addItem(withTitle: "About leitmotif", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "Hide leitmotif", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit leitmotif", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

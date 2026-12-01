@@ -35,6 +35,9 @@ git clone <this repository> ~/leitmotif && cd ~/leitmotif
 - **Check:** `leitmotif clusters --json` prints the clusters' snapshot. It holds contacts' names: don't print
   it into anything that leaves the Mac. Use a scratch `LEITMOTIF_HOME` when you only need to see it work.
 
+**Update:** `./build.sh --update` takes in the newest (`git pull`) and reinstalls it. leitmotif looks once a
+week (a `git fetch` in this folder; Settings turns it off, or Check Now looks at once) and says when there's one.
+
 **Uninstall:** quit leitmotif, then remove `~/Applications/leitmotif.app`, `~/.local/bin/leitmotif`,
 `~/Library/Application Support/leitmotif` and `~/Library/Keychains/leitmotif-signing.keychain-db`. Turn its
 switches off in Privacy & Security. Files it sent are in `~/Library/Messages/Attachments/leitmotif`.
@@ -53,7 +56,8 @@ switches off in Privacy & Security. Files it sent are in `~/Library/Messages/Att
 - **Left out:** reactions, edits, unsending, typing indicators and marking as read, which all need the Private
   API (and System Integrity Protection off).
 
-Messages, names and numbers stay on the person's own devices; logs hold only ids and counts.
+Messages, names and numbers stay on the person's own devices; logs hold only ids and counts. The weekly look
+for updates is a `git fetch` to wherever this copy was cloned from, and nothing else.
 
 Licensed under the Apache License 2.0 (`LICENSE`, `NOTICE`). The sending AppleScript is adapted from
 bluebubbles-server (Apache-2.0, `third_party/`); the web server from Oyl.
