@@ -125,6 +125,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
         panel.update()
+        // Over Messages only while leitmotif's in front (clicking off puts it away): if macOS didn't bring it
+        // forward, it would sit behind Messages with the notch hidden, so it's the notch again.
+        if model.docked {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, SidebarDock.shared.docked, !NSApp.isActive else { return }
+                self.backToNotch(activating: false)
+            }
+        }
     }
 
     func windowDidMove(_ notification: Notification) {
