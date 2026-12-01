@@ -1,34 +1,49 @@
 import AppKit
 
 // leitmotif's icon: a mark made from the lower half of 易 ("change", the character on dredg's album Leitmotif),
-// its 勿: a stroke across, turning down at its right end, and four sweeps hanging from it, arcs of one ellipse
-// after another (a motif, repeating), all one weight, their tips in a line. White ink on black paper, in black and white only. Drawn at 1024 points; make.sh makes the .icns from it.
+// its 勿: a stroke across, turning down at its right end, and four sweeps hanging from it, each parallel to the
+// last (a motif, repeating), all one weight and one gap apart, their tips in a line; and over its left end an
+// upright, as 日's left side rises there in 易. White ink on black paper, in black and white only. Drawn at
+// 1024 points; make.sh makes the .icns from it.
 
-let weight: CGFloat = 58
+let weight: CGFloat = 48, gap: CGFloat = 50, rise: CGFloat = 170
 var shapes: [CGPath] = []  // filled one by one, so where they overlap stays white
 func stroke(_ path: CGPath) { shapes.append(path.copy(strokingWithWidth: weight, lineCap: .round, lineJoin: .round, miterLimit: 1)) }
 
-// 勿's 横: the stroke across, from the first sweep to where the outermost one turns down from it.
-let left: CGFloat = 100, right: CGFloat = 480
-let across = CGMutablePath()
-across.move(to: CGPoint(x: left, y: 0))
-across.addLine(to: CGPoint(x: right, y: 0))
-stroke(across)
-
-// The sweeps: from the stroke across, down and away to the left, along similar ellipses about a point off to the
-// left, each as far round as it takes to end on the same upright line as the others.
-let centre = CGPoint(x: -110, y: 0), tips: CGFloat = -40
-func sweep(across rx: CGFloat) {
-    let ry = rx * 0.8, end = -acos((tips - centre.x) / rx), steps = 160
+// The first sweep: down from the stroke across and away to the left, a quarter of an ellipse or so; each of the
+// others the same curve moved out from it (so the gap between them is the same all along), each as far round as
+// it takes to end on the same upright line as the first.
+let rx: CGFloat = 260, ry: CGFloat = 190, tips = rx * cos(80 * CGFloat.pi / 180)
+func sweep(_ out: CGFloat) -> [CGPoint] {
+    var points: [CGPoint] = []
+    for i in 0...720 {
+        let a = -CGFloat(i) / 720 * .pi
+        let normal = CGPoint(x: ry * cos(a), y: rx * sin(a)), length = hypot(normal.x, normal.y)
+        let p = CGPoint(x: rx * cos(a) + normal.x / length * out, y: ry * sin(a) + normal.y / length * out)
+        if p.x <= tips, let last = points.last {
+            // Cut where it crosses the line.
+            let t = (last.x - tips) / (last.x - p.x)
+            points.append(CGPoint(x: tips, y: last.y + (p.y - last.y) * t))
+            break
+        }
+        points.append(p)
+    }
+    return points
+}
+let step = weight + gap
+for i in 0..<4 {
     let arc = CGMutablePath()
-    arc.addLines(between: (0...steps).map { i in
-        let a = end * CGFloat(i) / CGFloat(steps)
-        return CGPoint(x: centre.x + rx * cos(a), y: centre.y + ry * sin(a))
-    })
+    var points = sweep(CGFloat(i) * step)
+    // The first rises over the stroke across, as 日's left side does in 易.
+    if i == 0 { points.insert(CGPoint(x: rx, y: rise), at: 0) }
+    arc.addLines(between: points)
     stroke(arc)
 }
-let outer = right - centre.x, inner = left - centre.x
-for i in 0..<4 { sweep(across: outer - CGFloat(i) * (outer - inner) / 3) }
+// 勿's 横: the stroke across, from the first sweep to the outermost, which turns down from its end.
+let across = CGMutablePath()
+across.move(to: CGPoint(x: rx, y: 0))
+across.addLine(to: CGPoint(x: rx + 3 * step, y: 0))
+stroke(across)
 
 let size: CGFloat = 1024
 let image = NSImage(size: NSSize(width: size, height: size))
@@ -59,9 +74,9 @@ context.setLineWidth(6)
 context.setStrokeColor(grey(1, 0.12))
 context.strokePath()
 
-// The mark, 560 across at most, centred on its outline.
+// The mark, 440 across at most, centred on its outline.
 let box = shapes.map(\.boundingBoxOfPath).reduce(CGRect.null) { $0.union($1) }
-let scale = 560 / max(box.width, box.height)
+let scale = 440 / max(box.width, box.height)
 context.saveGState()
 context.translateBy(x: size / 2, y: size / 2)
 context.scaleBy(x: scale, y: scale)
