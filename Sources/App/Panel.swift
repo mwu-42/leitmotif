@@ -138,7 +138,8 @@ final class PanelController {
         let open = Notch.place(beside: window, screens: screens, open: true)
         last = (tab, popped, open)
         let pointer = NSEvent.mouseLocation
-        let reach = popped.insetBy(dx: -6, dy: -4)
+        // Where pointing opens it: round the popped notch, reaching further out on the side away from Messages.
+        let reach = NSRect(x: popped.minX - 20, y: popped.minY - 4, width: popped.width + 26, height: popped.height + 8)
         // Near it: out from Messages' edge; mostly to its outside, only a little into Messages' window.
         let near = NSRect(x: popped.minX - 130, y: popped.minY - 90, width: popped.width + 170, height: popped.height + 180)
             .contains(pointer)
