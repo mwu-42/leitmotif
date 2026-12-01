@@ -3,7 +3,8 @@ import SwiftUI
 /// Rearranging the notch's drawer by dragging, as an iPhone's home screen is rearranged: what's picked up lifts
 /// and follows the pointer, a gap opens where it would go and the rest glide aside on a spring, and let go, it
 /// settles into the gap. Chats move within and between a cluster's own list and its sub-clusters, or onto a
-/// folded cluster or sub-cluster (in at its end); sub-clusters, among their cluster's, or onto another cluster.
+/// folded cluster or sub-cluster (in at its end); sub-clusters, among their cluster's, or onto another cluster;
+/// clusters, among themselves.
 /// Only the drawer changes while it's dragged; the library, once it's let go. One gesture, on the whole drawer
 /// (one on what's dragged would end when it leaves its list), finds what it took hold of by where things are laid
 /// out.
@@ -16,11 +17,13 @@ final class Rearrange: ObservableObject {
     static let glide = Animation.spring(response: 0.34, dampingFraction: 0.8)
     static let settle = Animation.spring(response: 0.3, dampingFraction: 0.86)
 
-    /// A list things go in: a cluster's own chats, a sub-cluster's, or (`subs`) a cluster's sub-clusters.
+    /// A list things go in: a cluster's own chats, a sub-cluster's, (`subs`) a cluster's sub-clusters, or the
+    /// clusters themselves.
     struct Place: Hashable {
         var cluster: String
         var sub: String? = nil
         var subs = false
+        static let clusters = Place(cluster: "", subs: true)
     }
 
     /// Where something's laid out in the drawer: a chat or a sub-cluster in its list, a list (as somewhere to
@@ -37,10 +40,14 @@ final class Rearrange: ObservableObject {
         let size: CGSize
         /// Where in it the pointer took hold.
         let grab: CGSize
-        var isSub: Bool { from.subs }
+        enum Kind { case chat, sub, cluster }
+        var kind: Kind { from == .clusters ? .cluster : from.subs ? .sub : .chat }
     }
 
     @Published private(set) var drag: Drag?
+    /// What was just let go, for the update that puts it in its place: it's there already (under its copy), so
+    /// it comes in without the spread's flourish.
+    @Published private(set) var dropped: String?
     /// The pointer, and where the lifted copy settles once let go: watched by that copy alone, so the drawer is
     /// redrawn only when the gap moves, not as the pointer does.
     final class Lifted: ObservableObject {
@@ -53,7 +60,8 @@ final class Rearrange: ObservableObject {
 
     /// What a list shows now: its own, less what's dragged, with the gap (nil) where it would go.
     func shown(_ ids: [String], in place: Place) -> [String?] {
-        guard let drag, drag.isSub == place.subs, place.cluster == drag.from.cluster || place.cluster == drag.to.cluster else { return ids }
+        guard let drag, drag.from.subs == place.subs, (place == .clusters) == (drag.kind == .cluster),
+              drag.kind == .cluster || place.cluster == drag.from.cluster || place.cluster == drag.to.cluster else { return ids }
         var list: [String?] = ids.filter { $0 != drag.id }
         if drag.pile == nil, drag.to == place { list.insert(nil, at: drag.before.flatMap { before in list.firstIndex { $0 == before } } ?? list.count) }
         return list
@@ -69,9 +77,10 @@ final class Rearrange: ObservableObject {
             if next != drag { withAnimation(Self.glide) { self.drag = next } }
             return
         }
-        // A face first (they're within sub-clusters), else a sub-cluster; a cluster's head or a pile, nothing.
-        let held = frames.first { if case let .item(place, _) = $0.key { !place.subs && $0.value.contains(start) } else { false } }
-            ?? frames.first { if case let .item(place, _) = $0.key { place.subs && $0.value.contains(start) } else { false } }
+        // A face first (they're within sub-clusters), else a sub-cluster (they're within clusters), else a cluster.
+        let held = [{ (place: Place) in !place.subs }, { $0.subs && $0 != .clusters }, { $0 == .clusters }].lazy.compactMap { kind in
+            self.frames.first { if case let .item(place, _) = $0.key { kind(place) && $0.value.contains(start) } else { false } }
+        }.first
         guard let held, case let .item(place, id) = held.key else { return }
         let frame = held.value
         let rest = items(in: place, besides: nil)
@@ -96,27 +105,34 @@ final class Rearrange: ObservableObject {
         withAnimation(Self.settle) { lifted.settling = into }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
             guard let self, self.drag == drag else { return }
-            Self.commit(drag, to: library)
-            self.cancel()
+            // In one still update: the library changed, the copy gone, and what it covered in its place.
+            self.put { Self.commit(drag, to: library); self.dropped = drag.id }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if self.dropped == drag.id { self.dropped = nil } }
         }
     }
 
     /// Put down where it was (the drawer folding, or gone).
-    func cancel() {
-        guard drag != nil else { return }
+    func cancel() { if drag != nil { put {} } }
+
+    private func put(_ change: () -> Void) {
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
+            change()
             drag = nil
             lifted.settling = nil
         }
     }
 
     private static func commit(_ drag: Drag, to library: Library) {
+        if drag.kind == .cluster {
+            let rest = library.store.clusters.map(\.id).filter { $0 != drag.id }
+            return library.move(cluster: drag.id, to: drag.before.flatMap { rest.firstIndex(of: $0) } ?? rest.count)
+        }
         let target = drag.pile ?? drag.to
         guard let cluster = library.store.clusters.first(where: { $0.id == target.cluster }) else { return }
         // Where it goes among the rest of the list, as it is in the library (with any chats Messages no longer has).
-        if drag.isSub {
+        if drag.kind == .sub {
             let rest = cluster.subclusters.map(\.id).filter { $0 != drag.id }
             library.move(sub: drag.id, from: drag.from.cluster, to: target.cluster, at: drag.pile == nil ? drag.before.flatMap { rest.firstIndex(of: $0) } : nil)
         } else {
@@ -129,18 +145,22 @@ final class Rearrange: ObservableObject {
     /// Where it would go with the pointer at `point`; unchanged where the pointer's over nothing to go in.
     private func target(_ drag: inout Drag, _ point: CGPoint) {
         drag.pile = nil
+        // Clusters (and sub-clusters, below) by their middles, so a tall one and a short one don't swap straight back.
+        if drag.kind == .cluster {
+            drag.before = items(in: .clusters, besides: drag.id).first { $0.frame.midY > point.y }?.id
+            return
+        }
         // Onto something folded: a chat into any (in at its end); a sub-cluster, into another cluster.
         let piles = frames.compactMap { spot, frame -> (place: Place, frame: CGRect)? in
-            guard case let .pile(place) = spot, frame.contains(point), !drag.isSub || (place.sub == nil && place.cluster != drag.from.cluster) else { return nil }
+            guard case let .pile(place) = spot, frame.contains(point), drag.kind == .chat || (place.sub == nil && place.cluster != drag.from.cluster) else { return nil }
             return (place, frame)
         }
         if let pile = piles.min(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
             drag.pile = pile.place
             return
         }
-        if drag.isSub {
-            // Among its cluster's sub-clusters, before the first whose middle is below the pointer (by middles, so
-            // a tall one swapped with a short one doesn't swap straight back).
+        if drag.kind == .sub {
+            // Among its cluster's sub-clusters, before the first whose middle is below the pointer.
             guard frames[.list(drag.from)]?.contains(point) == true else { return }
             drag.to = drag.from
             drag.before = items(in: drag.from, besides: drag.id).first { $0.frame.midY > point.y }?.id
@@ -194,23 +214,27 @@ extension View {
 struct FaceGrid: Layout {
     let columns: Int
     static let spacing = CGSize(width: 2, height: 6)
+    typealias Rows = [(range: Range<Int>, height: CGFloat)]
 
-    private func rows(_ subviews: Subviews) -> [(range: Range<Int>, height: CGFloat)] {
+    // Measured once for both sizing and placing.
+    func makeCache(subviews: Subviews) -> Rows {
         stride(from: 0, to: subviews.count, by: columns).map { start in
             let range = start..<min(start + columns, subviews.count)
             return (range, range.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0)
         }
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = rows(subviews), across = min(columns, subviews.count)
+    func updateCache(_ cache: inout Rows, subviews: Subviews) { cache = makeCache(subviews: subviews) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache rows: inout Rows) -> CGSize {
+        let across = min(columns, subviews.count)
         return CGSize(width: CGFloat(across) * Face.cell + CGFloat(max(0, across - 1)) * Self.spacing.width,
                       height: rows.reduce(0) { $0 + $1.height } + CGFloat(max(0, rows.count - 1)) * Self.spacing.height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache rows: inout Rows) {
         var y = bounds.minY
-        for row in rows(subviews) {
+        for row in rows {
             for (column, index) in row.range.enumerated() {
                 subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (Face.cell + Self.spacing.width), y: y), anchor: .topLeading, proposal: .unspecified)
             }
@@ -247,7 +271,12 @@ struct LiftedCopy: View {
     }
 
     @ViewBuilder private func copy(of drag: Rearrange.Drag) -> some View {
-        if drag.isSub {
+        if drag.kind == .cluster {
+            if let cluster = library.store.clusters.first(where: { $0.id == drag.id }) {
+                ClusterStack(notch: notch, rearrange: rearrange, model: model, library: library, cluster: cluster, columns: columns, faces: faces, copy: true)
+                    .background(RoundedRectangle(cornerRadius: 13).fill(NotchView.colour))
+            }
+        } else if drag.kind == .sub {
             if let cluster = library.store.clusters.first(where: { $0.id == drag.from.cluster }), let sub = cluster.subclusters.first(where: { $0.id == drag.id }) {
                 ClusterStack(notch: notch, rearrange: rearrange, model: model, library: library, cluster: cluster, sub: sub, columns: columns, faces: faces, copy: true)
                     .background(RoundedRectangle(cornerRadius: 10).fill(NotchView.colour))

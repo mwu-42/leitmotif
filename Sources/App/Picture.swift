@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// `leitmotif __snapshot <file.png> [clusters|settings|intro|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread|notch-drag] [dark] [contacts]`: draws the window (or
+/// `leitmotif __snapshot <file.png> [clusters|settings|intro|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread|notch-drag|notch-drop] [dark] [contacts]`: draws the window (or
 /// a sheet) into a picture without showing anything: no Dock icon, no window on screen, nothing brought
 /// forward. Only with a scratch `LEITMOTIF_HOME` and a synthetic `LEITMOTIF_CHATDB` (make one with
 /// `build/test/leitmotif-tests --demo`). Never asks for Contacts or sends anything.
@@ -28,6 +28,7 @@ enum Picture {
             let model = AppModel(library: library, contacts: arguments.contains("contacts") ? .notDetermined : .authorized)
             let root: AnyView
             var afterLayout: (() -> Void)?
+            var settle: TimeInterval = 1
             var size = NSSize(width: 1100, height: 640)
             switch mode {
             case "settings":
@@ -41,7 +42,7 @@ enum Picture {
                 guard library.store.clusters.indices.contains(index) else { return 2 }
                 root = AnyView(AddChats(library: library, clusterID: library.store.clusters[index].id))
                 size = NSSize(width: 440, height: 540)
-            case "notch", "notch-popped", "notch-open", "notch-spread", "notch-drag":
+            case "notch", "notch-popped", "notch-open", "notch-spread", "notch-drag", "notch-drop":
                 // The notch beside a stand-in for Messages' window's edge, laid out as on screen.
                 let window = CGRect(x: 320, y: 0, width: 400, height: 660), screen = CGRect(x: 0, y: 0, width: 720, height: 660)
                 guard let tab = Notch.place(beside: window, screens: [screen], open: false),
@@ -50,14 +51,15 @@ enum Picture {
                 let notch = NotchModel()
                 let flip = { (r: CGRect) in CGRect(x: r.minX, y: screen.maxY - r.maxY, width: r.width, height: r.height) }
                 notch.rects = NotchModel.Rects(tab: flip(tab), pop: flip(popped), open: flip(open))
-                notch.isOpen = mode == "notch-open" || mode == "notch-spread" || mode == "notch-drag"
+                notch.isOpen = ["notch-open", "notch-spread", "notch-drag", "notch-drop"].contains(mode)
                 notch.hovering = mode == "notch-popped"
                 notch.near = true
-                if mode == "notch-spread" || mode == "notch-drag" {
+                if ["notch-spread", "notch-drag", "notch-drop"].contains(mode) {
                     notch.expanded = library.store.clusters.last?.id
                 }
-                // "notch-drag": the first face picked up and held over the second, mid-way through rearranging.
-                if mode == "notch-drag" {
+                // "notch-drag": the first face picked up and held over the second, mid-way through rearranging;
+                // "notch-drop": then let go, drawn just after it's put in its place.
+                if mode == "notch-drag" || mode == "notch-drop" {
                     afterLayout = {
                         let faces = notch.rearrange.frames.compactMap { spot, frame -> CGRect? in
                             if case let .item(place, _) = spot, !place.subs { frame } else { nil }
@@ -67,6 +69,11 @@ enum Picture {
                         notch.rearrange.moved(to: CGPoint(x: start.x + 6, y: start.y + 4), from: start)
                         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
                         notch.rearrange.moved(to: CGPoint(x: faces[1].midX + 8, y: faces[1].midY + 6), from: start)
+                        guard mode == "notch-drop" else { return }
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+                        notch.rearrange.ended(library: library)
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                        settle = 0.02
                     }
                 }
                 size = NSSize(width: screen.width, height: screen.height)
@@ -101,7 +108,7 @@ enum Picture {
             RunLoop.main.run(until: Date().addingTimeInterval(1))
             if let afterLayout {
                 afterLayout()
-                RunLoop.main.run(until: Date().addingTimeInterval(1))
+                RunLoop.main.run(until: Date().addingTimeInterval(settle))
             }
             view.layoutSubtreeIfNeeded()
             view.display()

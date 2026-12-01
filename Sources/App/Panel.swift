@@ -319,7 +319,7 @@ struct NotchView: View {
             // …and the drawer's contents at their full size, shown through the shape as it opens over them.
             ZStack(alignment: .topTrailing) {
                 if notch.isOpen {
-                    Drawer(notch: notch, model: model, library: library)
+                    Drawer(notch: notch, rearrange: notch.rearrange, model: model, library: library)
                         .frame(width: notch.rects.open.width, height: notch.rects.open.height)
                         .transition(.blurReplace.combined(with: .opacity))
                 }
@@ -354,6 +354,8 @@ struct UpdateMark: View {
 /// spreads out (the others stay stacked) to show all its chats.
 struct Drawer: View {
     @ObservedObject var notch: NotchModel
+    /// Watched for the clusters' own gap, when one's dragged.
+    @ObservedObject var rearrange: Rearrange
     let model: AppModel
     @ObservedObject var library: Library
     @Namespace private var faces
@@ -384,8 +386,12 @@ struct Drawer: View {
                     if library.store.clusters.isEmpty {
                         Text("No clusters yet. Make one in leitmotif's window.").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
-                    ForEach(library.store.clusters) { cluster in
-                        ClusterStack(notch: notch, rearrange: notch.rearrange, model: model, library: library, cluster: cluster, columns: columns, faces: faces)
+                    ForEach(notch.rearrange.shown(library.store.clusters.map(\.id), in: .clusters), id: \.self) { id in
+                        if let id, let cluster = library.store.clusters.first(where: { $0.id == id }) {
+                            ClusterStack(notch: notch, rearrange: notch.rearrange, model: model, library: library, cluster: cluster, columns: columns, faces: faces)
+                        } else {
+                            Color.clear.frame(height: notch.rearrange.drag?.size.height ?? 0).spots([.gap], in: notch.rearrange)
+                        }
                     }
                 }
                 .padding(.horizontal, 10)
@@ -435,7 +441,7 @@ struct ClusterStack: View {
     var spots: [Rearrange.Spot] {
         if copy { return [] }
         var spots: [Rearrange.Spot] = [isSpread ? .list(sub == nil ? subs : place) : .pile(place)]
-        if let sub { spots.append(.item(subs, sub.id)) }
+        spots.append(sub.map { .item(subs, $0.id) } ?? .item(.clusters, cluster.id))
         return spots
     }
 
@@ -444,7 +450,7 @@ struct ClusterStack: View {
         let own = library.chats(on: cluster, sub: sub?.id)
         let all = sub == nil ? library.chats(on: cluster) : own
         let unread = all.reduce(0) { $0 + $1.unread }
-        let draggingChat = rearrange.drag.map { !$0.isSub } ?? false
+        let draggingChat = rearrange.drag?.kind == .chat
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 if sub != nil { Image(systemName: "folder").font(.system(size: 9)).foregroundStyle(.tertiary) }
@@ -466,7 +472,8 @@ struct ClusterStack: View {
                             ForEach(Array(shown.enumerated()), id: \.element) { index, id in
                                 if let id, let chat = library.chat(id) {
                                     Face(notch: notch, model: model, library: library, chat: chat, place: place, faces: faces, key: self.id + "/" + id, copy: copy)
-                                        .transition(.scale(scale: 0.6).combined(with: .opacity).animation(Self.spread.delay(Double(index) * 0.025)))
+                                        .transition(id == rearrange.dropped ? .identity
+                                                    : .scale(scale: 0.6).combined(with: .opacity).animation(Self.spread.delay(Double(index) * 0.025)))
                                 } else {
                                     Color.clear.frame(width: Face.cell, height: rearrange.drag?.size.height ?? Face.cell).spots(copy ? [] : [.gap], in: rearrange)
                                 }
@@ -480,7 +487,7 @@ struct ClusterStack: View {
                         ForEach(rearrange.shown(cluster.subclusters.map(\.id), in: subs), id: \.self) { id in
                             if let id, let inner = cluster.subclusters.first(where: { $0.id == id }) {
                                 ClusterStack(notch: notch, rearrange: rearrange, model: model, library: library, cluster: cluster, sub: inner, columns: columns, faces: faces)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
+                                    .transition(id == rearrange.dropped ? .identity : .opacity.combined(with: .move(edge: .top)))
                             } else {
                                 Color.clear.frame(height: rearrange.drag?.size.height ?? 0).spots([.gap], in: rearrange)
                             }
