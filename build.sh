@@ -133,5 +133,7 @@ rm -rf "$APP"
 echo "Installed $INSTALLED (and the leitmotif command in ~/.local/bin)"
 
 # Back as it was if it was open: behind what you're doing, never taking the focus.
-[[ $running -eq 1 ]] && open -g "$INSTALLED"
+# Never with a scratch world's settings (LEITMOTIF_HOME, LEITMOTIF_CHATDB) from this shell: `open` passes them
+# on, and the app would show that world instead of the owner's clusters.
+[[ $running -eq 1 ]] && env -u LEITMOTIF_HOME -u LEITMOTIF_CHATDB open -g "$INSTALLED"
 exit 0
