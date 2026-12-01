@@ -401,7 +401,8 @@ enum Drop {
     static let cluster = "@cluster|"
     static let sub = "@sub|"
 
-    @MainActor static func take(_ items: [String], into cluster: Cluster, at index: Int, sub: String?, library: Library) -> Bool {
+    /// `onto`: dropped on a chat (it takes that one's place, in its list), not on the list itself.
+    @MainActor static func take(_ items: [String], into cluster: Cluster, at index: Int, sub: String?, onto chat: String? = nil, library: Library) -> Bool {
         var moved = false
         for item in items {
             if item.hasPrefix(Self.cluster) {
@@ -423,8 +424,9 @@ enum Drop {
             }
             let parts = item.split(separator: "|").map(String.init)
             guard parts.count == 2, let source = library.store.clusters.first(where: { $0.id == parts[0] }), source.allChats.contains(parts[1]) else { continue }
-            if source.id == cluster.id, cluster.chats(in: sub).contains(parts[1]) { continue }
-            library.move(chat: parts[1], from: source.id, to: cluster.id, sub: sub)
+            // Already in that list: moved only when it's dropped on another of its chats.
+            if source.id == cluster.id, cluster.chats(in: sub).contains(parts[1]), chat == nil || chat == parts[1] { continue }
+            library.move(chat: parts[1], from: source.id, to: cluster.id, sub: sub, onto: chat)
             moved = true
         }
         return moved
@@ -563,6 +565,7 @@ struct ChatRow: View {
     let sub: String?
     @ObservedObject var swipes = Swipes.shared
     @Local private var hovering = false
+    @Local private var dropping = false
 
     /// Which row it is, for swiping (a chat can be in more than one cluster).
     var key: String { cluster.id + "|" + chat.id }
@@ -614,10 +617,15 @@ struct ChatRow: View {
         .frame(minHeight: 30)
         .padding(.vertical, chat.isGroup ? 2 : 0)
         .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color(nsColor: .controlBackgroundColor).mix(with: .primary, by: 0.06) : Theme.column))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: dropping ? 2 : 0))
         .contentShape(Rectangle())
         // A swiped-open row's click just closes it, as in Apple's lists.
         .onTapGesture { if swipes.open == key { withAnimation(Swipes.spring) { swipes.open = nil } } else { model.open(chat) } }
         .draggable(cluster.id + "|" + chat.id)
+        // Another chat dropped on it takes its place.
+        .dropDestination(for: String.self) { items, _ in
+            Drop.take(items, into: cluster, at: library.store.clusters.firstIndex { $0.id == cluster.id } ?? 0, sub: sub, onto: chat.id, library: library)
+        } isTargeted: { dropping = $0 }
         .help(chat.unread > 0 ? "\(chat.unread) new: click to open in Messages" : "Click to open in Messages")
         .contextMenu {
             Button("Reply here…") { model.sheet = .chat(chat.id) }

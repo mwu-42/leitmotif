@@ -405,6 +405,7 @@ struct ClusterStack: View {
     let columns: Int
     let faces: Namespace.ID
     @Local private var hovering = false
+    @Local private var dropping = false
 
     static let spread = Animation.spring(response: 0.42, dampingFraction: 0.78)
     static let pile = 4
@@ -435,7 +436,7 @@ struct ClusterStack: View {
                     ForEach(Array(stride(from: 0, to: own.count, by: columns)), id: \.self) { start in
                         HStack(alignment: .top, spacing: 2) {
                             ForEach(Array(own[start..<min(start + columns, own.count)].enumerated()), id: \.element.id) { offset, chat in
-                                Face(notch: notch, model: model, library: library, chat: chat, faces: faces, key: id + "/" + chat.id)
+                                Face(notch: notch, model: model, library: library, chat: chat, cluster: cluster, sub: sub?.id, faces: faces, key: id + "/" + chat.id)
                                     .transition(.scale(scale: 0.6).combined(with: .opacity).animation(Self.spread.delay(Double(start + offset) * 0.025)))
                             }
                         }
@@ -465,8 +466,16 @@ struct ClusterStack: View {
         }
         .padding(sub == nil ? 11 : 8)
         .background(RoundedRectangle(cornerRadius: sub == nil ? 13 : 10).fill(Color.primary.opacity(hovering || isSpread ? 0.07 : 0.04)))
+        .overlay(RoundedRectangle(cornerRadius: sub == nil ? 13 : 10).strokeBorder(Color.accentColor, lineWidth: dropping ? 2 : 0))
         .scaleEffect(hovering && !isSpread ? 1.015 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 13))
+        // Dragged to another place among its kind; a chat dropped on it goes in at the end, a sub-cluster takes this one's place.
+        .draggable(sub.map { Drop.sub + cluster.id + "|" + $0.id } ?? Drop.cluster + cluster.id) {
+            DragChip(name: name, symbol: sub == nil ? "rectangle.split.3x1" : "folder")
+        }
+        .dropDestination(for: String.self) { items, _ in
+            Drop.take(items, into: cluster, at: library.store.clusters.firstIndex { $0.id == cluster.id } ?? 0, sub: sub?.id, library: library)
+        } isTargeted: { dropping = $0 }
         .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
         .onTapGesture {
             withAnimation(Self.spread) {
@@ -492,10 +501,14 @@ struct Face: View {
     let model: AppModel
     @ObservedObject var library: Library
     let chat: Chat
+    /// Where it is: its cluster, and sub-cluster (nil: the cluster's own).
+    let cluster: Cluster
+    let sub: String?
     let faces: Namespace.ID
     /// Its place among the faces (a chat may be in more than one cluster).
     let key: String
     @Local private var hovering = false
+    @Local private var dropping = false
 
     /// As big as a group chat's faces in Messages.
     static let size: CGFloat = 40
@@ -505,6 +518,7 @@ struct Face: View {
         VStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
                 FaceCircle(library: library, chat: chat, size: Self.size)
+                    .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: dropping ? 2.5 : 0))
                     .matchedGeometryEffect(id: key, in: faces)
                 if chat.unread > 0 {
                     Count(chat.unread).overlay(Capsule().strokeBorder(NotchView.colour, lineWidth: 1.5)).scaleEffect(0.85).offset(x: 5, y: -3)
@@ -524,6 +538,11 @@ struct Face: View {
         .contentShape(Rectangle())
         .onHover { over in withAnimation(NotchView.pop) { hovering = over } }
         .onTapGesture(perform: choose)
+        // Dragged among the faces: another chat dropped on it takes its place.
+        .draggable(cluster.id + "|" + chat.id) { FaceCircle(library: library, chat: chat, size: Self.size) }
+        .dropDestination(for: String.self) { items, _ in
+            Drop.take(items, into: cluster, at: library.store.clusters.firstIndex { $0.id == cluster.id } ?? 0, sub: sub, onto: chat.id, library: library)
+        } isTargeted: { dropping = $0 }
         .help(chat.unread > 0 ? "\(chat.name): \(chat.unread) new" : chat.name)
         .contextMenu {
             Button("Open in Messages", action: choose)
