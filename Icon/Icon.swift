@@ -2,11 +2,11 @@ import AppKit
 
 // leitmotif's icon: a mark made from the lower half of 易 ("change", the character on dredg's album Leitmotif),
 // its 勿: a stroke across, turning down at its right end, and four sweeps hanging from it, each parallel to the
-// last (a motif, repeating), all one weight and one gap apart, their tips in a line; and over its left end an
-// upright, as 日's left side rises there in 易. White ink on black paper, in black and white only. Drawn at
+// last (a motif, repeating), all one weight and one gap apart, their tips in a line; and a gap above it, 日's
+// foot, as 日 sits on 勿 in 易. White ink on black paper, in black and white only. Drawn at
 // 1024 points; make.sh makes the .icns from it.
 
-let weight: CGFloat = 48, gap: CGFloat = 50, rise: CGFloat = 170
+let weight: CGFloat = 48, gap: CGFloat = 50
 var shapes: [CGPath] = []  // filled one by one, so where they overlap stays white
 func stroke(_ path: CGPath) { shapes.append(path.copy(strokingWithWidth: weight, lineCap: .round, lineJoin: .round, miterLimit: 1)) }
 
@@ -33,10 +33,7 @@ func sweep(_ out: CGFloat) -> [CGPoint] {
 let step = weight + gap
 for i in 0..<4 {
     let arc = CGMutablePath()
-    var points = sweep(CGFloat(i) * step)
-    // The first rises over the stroke across, as 日's left side does in 易.
-    if i == 0 { points.insert(CGPoint(x: rx, y: rise), at: 0) }
-    arc.addLines(between: points)
+    arc.addLines(between: sweep(CGFloat(i) * step))
     stroke(arc)
 }
 // 勿's 横: the stroke across, from the first sweep to the outermost, which turns down from its end.
@@ -44,6 +41,11 @@ let across = CGMutablePath()
 across.move(to: CGPoint(x: rx, y: 0))
 across.addLine(to: CGPoint(x: rx + 3 * step, y: 0))
 stroke(across)
+// Over it, one gap above, 日's foot, as long as it.
+let foot = CGMutablePath()
+foot.move(to: CGPoint(x: rx, y: step))
+foot.addLine(to: CGPoint(x: rx + 3 * step, y: step))
+stroke(foot)
 
 let size: CGFloat = 1024
 let image = NSImage(size: NSSize(width: size, height: size))
