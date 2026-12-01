@@ -17,12 +17,9 @@ extension Attachments {
     }
 
     /// An image as JPEG (or PNG when it says it's see-through, as stickers are), turned upright, no
-    /// bigger than `longest`.
-    static func jpeg(_ data: Data, clear seeThrough: Bool = false, longest: Int = 2048) -> (data: Data, type: String)? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: longest]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+    /// bigger than 2048 across.
+    static func jpeg(_ data: Data, clear seeThrough: Bool = false) -> (data: Data, type: String)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = Attachments.upright(source, longest: 2048) else { return nil }
         // HEIC's decoder hands back an alpha channel even for an opaque photo, so only what the file
         // (or its kind) says counts.
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]

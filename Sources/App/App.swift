@@ -64,9 +64,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         web.start()
         #endif
         panel.start()
-        showWindow()
-        // How to use it, till it's been read.
+        // How to use it, till it's been read (shown with the window).
         if !library.introduced { model.sheet = .intro }
+        // The window once leitmotif is first in front (`applicationDidBecomeActive`): at once when it's opened,
+        // but not when it's reopened behind the owner's work (./build.sh --replace), where it would sit over
+        // Messages unasked.
+        if NSApp.isActive { showWindow() }
+    }
+
+    /// First in front: the window, which hasn't been made yet.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if window == nil { showWindow() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -123,7 +131,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         SidebarDock.shared.moved()
         if model.docked != SidebarDock.shared.docked { model.docked = SidebarDock.shared.docked }
     }
-    func windowDidResize(_ notification: Notification) { SidebarDock.shared.resized() }
 }
 
 /// What the window shows beside the library: permissions, sheets.

@@ -38,7 +38,7 @@ enum Picture {
             case let add where add.hasPrefix("add:"):
                 let index = Int(add.dropFirst(4)) ?? 0
                 guard library.store.clusters.indices.contains(index) else { return 2 }
-                root = AnyView(AddChats(model: model, library: library, clusterID: library.store.clusters[index].id))
+                root = AnyView(AddChats(library: library, clusterID: library.store.clusters[index].id))
                 size = NSSize(width: 440, height: 540)
             case "notch", "notch-popped", "notch-open", "notch-spread":
                 // The notch beside a stand-in for Messages' window's edge, laid out as on screen.
@@ -48,7 +48,7 @@ enum Picture {
                       let open = Notch.place(beside: window, screens: [screen], open: true) else { return 2 }
                 let notch = NotchModel()
                 let flip = { (r: CGRect) in CGRect(x: r.minX, y: screen.maxY - r.maxY, width: r.width, height: r.height) }
-                notch.rects = NotchModel.Rects(tab: flip(tab.frame), pop: flip(popped.frame), open: flip(open.frame))
+                notch.rects = NotchModel.Rects(tab: flip(tab), pop: flip(popped), open: flip(open))
                 notch.isOpen = mode == "notch-open" || mode == "notch-spread"
                 notch.hovering = mode == "notch-popped"
                 notch.near = true

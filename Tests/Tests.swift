@@ -201,14 +201,14 @@ enum Tests {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 875), second = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
         let window = CGRect(x: 400, y: 100, width: 800, height: 600)
         let tab = Notch.place(beside: window, screens: [screen], open: false)
-        check(tab == Notch.Place(frame: CGRect(x: 386, y: 458, width: 14, height: 190)), "the notch, slim and long, outside on the left: \(String(describing: tab))")
+        check(tab == CGRect(x: 386, y: 458, width: 14, height: 190), "the notch, slim and long, outside on the left: \(String(describing: tab))")
         let popped = Notch.place(beside: window, screens: [screen], open: false, popped: true)
-        check(popped == Notch.Place(frame: CGRect(x: 380, y: 452, width: 20, height: 202)), "popped out from its middle: \(String(describing: popped))")
+        check(popped == CGRect(x: 380, y: 452, width: 20, height: 202), "popped out from its middle: \(String(describing: popped))")
         let drawer = Notch.place(beside: window, screens: [screen], open: true)
-        check(drawer == Notch.Place(frame: CGRect(x: 200, y: 112, width: 200, height: 536)), "opened leftwards from the same top, 200 pt wide: \(String(describing: drawer))")
-        check([tab, popped, drawer].allSatisfy { ($0?.frame.maxX ?? .infinity) <= window.minX }, "never over Messages' window")
+        check(drawer == CGRect(x: 200, y: 112, width: 200, height: 536), "opened leftwards from the same top, 200 pt wide: \(String(describing: drawer))")
+        check([tab, popped, drawer].allSatisfy { ($0?.maxX ?? .infinity) <= window.minX }, "never over Messages' window")
         let tight = CGRect(x: 180, y: 100, width: 800, height: 600)
-        check(Notch.place(beside: tight, screens: [screen], open: true)?.frame == CGRect(x: 0, y: 112, width: 180, height: 536),
+        check(Notch.place(beside: tight, screens: [screen], open: true) == CGRect(x: 0, y: 112, width: 180, height: 536),
               "near the screen's edge, a narrower drawer, still outside")
         check(Notch.place(beside: CGRect(x: 100, y: 100, width: 800, height: 600), screens: [screen], open: false) != nil
               && Notch.place(beside: CGRect(x: 100, y: 100, width: 800, height: 600), screens: [screen], open: true) == nil,
@@ -217,7 +217,7 @@ enum Tests {
               "no notch at all for a window against the screen's left edge")
         let neighbour = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
         check(Notch.place(beside: CGRect(x: 0, y: 100, width: 800, height: 600), screens: [screen, neighbour], open: false) == nil, "never across on the next display")
-        check(Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 200), screens: [screen], open: false)?.frame.height == 136, "shorter on a short window")
+        check(Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 200), screens: [screen], open: false)?.height == 136, "shorter on a short window")
         let straddling = CGRect(x: 1400, y: 300, width: 900, height: 700)
         check(Notch.place(beside: straddling, screens: [screen, second], open: false) == nil, "none when the window's own screen has no room to its left")
         check(Notch.place(beside: CGRect(x: 400, y: 100, width: 800, height: 90), screens: [screen], open: false) == nil, "none on a sliver of a window")

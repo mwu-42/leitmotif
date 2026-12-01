@@ -122,12 +122,8 @@ enum Notch {
     /// The shortest it may be, on a short window.
     static let shortest: CGFloat = 80
 
-    struct Place: Equatable {
-        var frame: CGRect
-    }
-
     /// The folded notch's place (`open` false), or the open drawer's; nil where there's no room.
-    static func place(beside window: CGRect, screens: [CGRect], open isOpen: Bool, popped isPopped: Bool = false) -> Place? {
+    static func place(beside window: CGRect, screens: [CGRect], open isOpen: Bool, popped isPopped: Bool = false) -> CGRect? {
         let area = { (screen: CGRect) -> CGFloat in let both = screen.intersection(window); return both.isNull ? 0 : both.width * both.height }
         guard let screen = screens.filter({ area($0) > 0 }).max(by: { area($0) < area($1) }) ?? screens.first else { return nil }
         let top = min(window.maxY, screen.maxY) - below
@@ -139,11 +135,11 @@ enum Notch {
             let size = isPopped ? popped : tab
             // Popped out from its own middle, along the window's edge.
             let length = min(tab.height, room), grown = isPopped ? (size.height - tab.height) / 2 : 0
-            return Place(frame: CGRect(x: window.minX - size.width, y: top - length - grown, width: size.width, height: length + 2 * grown))
+            return CGRect(x: window.minX - size.width, y: top - length - grown, width: size.width, height: length + 2 * grown)
         }
         let width = min(open.width, left)
         guard width >= narrowest else { return nil }
         let height = max(min(tab.height, room), min(open.height, room))
-        return Place(frame: CGRect(x: window.minX - width, y: top - height, width: width, height: height))
+        return CGRect(x: window.minX - width, y: top - height, width: width, height: height)
     }
 }

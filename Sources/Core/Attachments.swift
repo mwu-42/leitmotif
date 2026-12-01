@@ -13,12 +13,15 @@ enum Attachments {
         return "file"
     }
 
+    /// An image's picture, turned upright, no bigger than `longest`.
+    static func upright(_ source: CGImageSource, longest: Int) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                                        kCGImageSourceThumbnailMaxPixelSize: longest] as CFDictionary)
+    }
+
     /// An image as PNG, turned upright, no bigger than `longest` (a chosen photo).
     static func png(_ data: Data, longest: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: longest]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = upright(source, longest: longest) else { return nil }
         let out = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, nil)

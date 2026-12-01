@@ -27,7 +27,7 @@ final class PanelController {
     private var leftAt: Date?
     /// The window's spread to the drawer's size (open, or folding): the shape springs inside it.
     private var spread = false
-    private var last: (tab: Notch.Place, popped: Notch.Place, open: Notch.Place?)?
+    private var last: (tab: CGRect, popped: CGRect, open: CGRect?)?
     private var shrinking: DispatchWorkItem?
 
     init(library: Library, model: AppModel) {
@@ -138,9 +138,9 @@ final class PanelController {
         let open = Notch.place(beside: window, screens: screens, open: true)
         last = (tab, popped, open)
         let pointer = NSEvent.mouseLocation
-        let reach = popped.frame.insetBy(dx: -6, dy: -4)
+        let reach = popped.insetBy(dx: -6, dy: -4)
         // Near it: out from Messages' edge; mostly to its outside, only a little into Messages' window.
-        let near = NSRect(x: popped.frame.minX - 130, y: popped.frame.minY - 90, width: popped.frame.width + 170, height: popped.frame.height + 180)
+        let near = NSRect(x: popped.minX - 130, y: popped.minY - 90, width: popped.width + 170, height: popped.height + 180)
             .contains(pointer)
         // Out on its bouncy pop; tucked away without overshoot (it would draw narrower than nothing).
         if notch.near != near { withAnimation(near ? NotchView.pop : NotchView.close) { notch.near = near } }
@@ -154,7 +154,7 @@ final class PanelController {
                 pointedAt = nil
             }
         } else if !notch.stays, let open {
-            if open.frame.insetBy(dx: -10, dy: -10).contains(pointer) || reach.contains(pointer) {
+            if open.insetBy(dx: -10, dy: -10).contains(pointer) || reach.contains(pointer) {
                 leftAt = nil
             } else if let leftAt {
                 if Date().timeIntervalSince(leftAt) > 0.25 { fold() }
@@ -165,19 +165,19 @@ final class PanelController {
         if notch.isOpen, open == nil { fold() }
         layout(tab, popped, open)
         // Only where the notch is drawn takes clicks; its window's empty corners let them through.
-        let shown = notch.isOpen ? (open?.frame ?? popped.frame) : notch.hovering ? popped.frame : near ? tab.frame : .zero
+        let shown = notch.isOpen ? (open ?? popped) : notch.hovering ? popped : near ? tab : .zero
         let ignores = !shown.insetBy(dx: -2, dy: -2).contains(pointer)
         if panel?.ignoresMouseEvents != ignores { panel?.ignoresMouseEvents = ignores }
     }
 
     /// The window: the folded notch's place, or (spread) the drawer's, with room for the shadow on the
     /// sides away from Messages (never over it); and where in it the shape is drawn in each state.
-    private func layout(_ tab: Notch.Place, _ popped: Notch.Place, _ open: Notch.Place?) {
-        let biggest = spread ? (open?.frame ?? popped.frame).union(popped.frame) : popped.frame
+    private func layout(_ tab: CGRect, _ popped: CGRect, _ open: CGRect?) {
+        let biggest = spread ? (open ?? popped).union(popped) : popped
         let m = Self.margin
         let canvas = NSRect(x: biggest.minX - m, y: biggest.minY - m, width: biggest.width + m, height: biggest.height + 2 * m)
         let inside = { (r: CGRect) in CGRect(x: r.minX - canvas.minX, y: canvas.maxY - r.maxY, width: r.width, height: r.height) }
-        var rects = NotchModel.Rects(tab: inside(tab.frame), pop: inside(popped.frame), open: inside(open?.frame ?? popped.frame))
+        var rects = NotchModel.Rects(tab: inside(tab), pop: inside(popped), open: inside(open ?? popped))
         if !spread { rects.open = rects.pop }
         let panel = self.panel ?? make()
         // The window and where the shape is in it change together, so the shape stays put on screen
@@ -290,7 +290,7 @@ struct SideNotch: Shape {
 /// drawer of clusters, springing between them as Oyl's notch does.
 struct NotchView: View {
     @ObservedObject var notch: NotchModel
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
 
     // Oyl's timing (after Atoll): a bouncy pop when pointed at, critically damped springs to open and close.
@@ -301,7 +301,7 @@ struct NotchView: View {
     static let colour = Color(nsColor: .windowBackgroundColor)
 
     var body: some View {
-        let tab = notch.rects.tab
+        let tab = notch.rects.tab, unread = library.unreadOnClusters
         let r = notch.isOpen ? notch.rects.open : notch.hovering ? notch.rects.pop
             : notch.near ? tab : CGRect(x: tab.maxX, y: tab.minY, width: 0, height: tab.height)
         let shape = SideNotch(radius: notch.isOpen ? 18 : 7, ear: notch.isOpen ? 12 : Notch.ear)
@@ -326,7 +326,7 @@ struct NotchView: View {
             .onTapGesture { if !notch.isOpen { notch.toggled() } }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .help(notch.isOpen ? "" : library.unreadOnClusters > 0 && library.readable ? "leitmotif: \(library.unreadOnClusters) new" : "leitmotif")
+        .help(notch.isOpen ? "" : unread > 0 && library.readable ? "leitmotif: \(unread) new" : "leitmotif")
         .accessibilityElement(children: notch.isOpen ? .contain : .ignore)
         .accessibilityLabel(notch.isOpen ? "leitmotif's clusters" : "leitmotif")
         .accessibilityAddTraits(notch.isOpen ? [] : .isButton)
@@ -533,7 +533,7 @@ struct Face: View {
 
 /// Choosing a group's photo in leitmotif (as Messages lets you), or going back to Messages' own.
 struct PhotoMenu: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
     let chat: Chat
 
@@ -583,10 +583,7 @@ enum Photos {
         let key = "\(url.path)|\(stamp)" as NSString
         if let box = kept.object(forKey: key) { return box.image }
         let box = await Task.detached(priority: .utility) { () -> CGImageBox? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                                                             kCGImageSourceCreateThumbnailWithTransform: true,
-                                                                             kCGImageSourceThumbnailMaxPixelSize: 160] as CFDictionary) else { return nil }
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = Attachments.upright(source, longest: 160) else { return nil }
             return CGImageBox(image)
         }.value
         if let box { kept.setObject(box, forKey: key) }

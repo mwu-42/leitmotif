@@ -37,7 +37,7 @@ struct RootView: View {
         .background(Theme.window)
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case let .addChats(cluster, sub): AddChats(model: model, library: library, clusterID: cluster, sub: sub)
+            case let .addChats(cluster, sub): AddChats(library: library, clusterID: cluster, sub: sub)
             case .settings: SettingsView(model: model, library: library)
             case let .chat(chat): ChatView(model: model, library: library, chatID: chat)
             case .intro: Intro(library: library)
@@ -158,7 +158,7 @@ struct AccessBanner: View {
 }
 
 struct NoClusters: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
 
     var body: some View {
@@ -174,34 +174,24 @@ struct NoClusters: View {
 }
 
 struct ClustersView: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
 
     var body: some View {
         // Side by side when there's room for two; stacked, as Messages' own list is, when it's as narrow as
         // its sidebar (where it opens over Messages).
         GeometryReader { space in
-            if space.size.width < 2 * ClusterColumn.width + 48 {
-                ScrollView(.vertical) {
-                    VStack(spacing: 10) {
-                        ForEach(Array(library.store.clusters.enumerated()), id: \.element.id) { index, cluster in
-                            ClusterColumn(model: model, library: library, cluster: cluster, index: index, stacked: true)
-                        }
+            let stacked = space.size.width < 2 * ClusterColumn.width + 48
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            ScrollView(stacked ? .vertical : .horizontal) {
+                layout {
+                    ForEach(Array(library.store.clusters.enumerated()), id: \.element.id) { index, cluster in
+                        ClusterColumn(model: model, library: library, cluster: cluster, index: index, stacked: stacked)
                     }
-                    .padding([.horizontal, .bottom], 10)
-                    .padding(.top, 4)
                 }
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(Array(library.store.clusters.enumerated()), id: \.element.id) { index, cluster in
-                            ClusterColumn(model: model, library: library, cluster: cluster, index: index)
-                        }
-                    }
-                    .padding([.horizontal, .bottom], 16)
-                    .padding(.top, 4)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                }
+                .padding([.horizontal, .bottom], stacked ? 10 : 16)
+                .padding(.top, 4)
+                .frame(maxHeight: stacked ? nil : .infinity, alignment: .top)
             }
         }
     }
@@ -554,7 +544,7 @@ struct Count: View {
 }
 
 struct ChatRow: View {
-    @ObservedObject var model: AppModel
+    let model: AppModel
     @ObservedObject var library: Library
     let chat: Chat
     let cluster: Cluster
@@ -645,8 +635,8 @@ struct ChatRow: View {
 
 enum When {
     /// "3:41 PM" today, "Tue" this week, "Nov 3" before.
-    static func short(_ date: Date, now: Date = Date()) -> String {
-        let calendar = Calendar.current
+    static func short(_ date: Date) -> String {
+        let calendar = Calendar.current, now = Date()
         if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
         if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 6 { return date.formatted(.dateTime.weekday(.abbreviated)) }
         return date.formatted(.dateTime.month(.abbreviated).day())
@@ -655,7 +645,6 @@ enum When {
 
 /// Choosing which chats are on a cluster: every chat in Messages, the most recent first.
 struct AddChats: View {
-    @ObservedObject var model: AppModel
     @ObservedObject var library: Library
     let clusterID: String
     /// Into one of its sub-clusters (nil: the cluster's own list).
@@ -680,10 +669,10 @@ struct AddChats: View {
             let name = chat.name.lowercased(), digits = numeric ? chat.handles.joined(separator: " ").filter(\.isNumber) : ""
             return words.allSatisfy { name.contains($0.text) || (!$0.digits.isEmpty && digits.contains($0.digits)) }
         }
-        let others = library.store.clusters.filter { $0.id != clusterID }
+        let others = library.store.clusters.filter { $0.id != clusterID }.map { (name: $0.name, chats: Set($0.allChats)) }
         var fresh: [Chat] = [], elsewhere: [(Chat, String)] = []
         for chat in offered {
-            let places = others.filter { $0.allChats.contains(chat.id) }.map(\.name)
+            let places = others.filter { $0.chats.contains(chat.id) }.map(\.name)
             if places.isEmpty { fresh.append(chat) } else { elsewhere.append((chat, places.joined(separator: ", "))) }
         }
         return (fresh, elsewhere)
@@ -781,13 +770,10 @@ struct SettingsView: View {
                     library.panel = $0
                     model.panelChanged()
                 }))
-                .toggleStyle(.checkbox)
                 .font(.system(size: 12))
-                Toggle("Open the clusters over Messages' list of chats", isOn: Binding(get: { library.dock }, set: { library.dock = $0 }))
-                    .toggleStyle(.checkbox)
+                Toggle("Open the clusters over Messages' list of chats", isOn: $library.dock)
                     .font(.system(size: 12))
-                Toggle("Scroll Messages' list of chats to the one leitmotif opens", isOn: Binding(get: { library.reveal }, set: { library.reveal = $0 }))
-                    .toggleStyle(.checkbox)
+                Toggle("Scroll Messages' list of chats to the one leitmotif opens", isOn: $library.reveal)
                     .font(.system(size: 12))
                 if library.reveal, !MessagesSidebar.allowed {
                     Text("This needs Accessibility: macOS asks whether leitmotif may use it to scroll Messages' list.")
@@ -802,6 +788,7 @@ struct SettingsView: View {
             #endif
             Spacer(minLength: 0)
         }
+        .toggleStyle(.checkbox)
         .padding(18)
         .frame(width: 460)
         .frame(minHeight: 300)
@@ -814,8 +801,7 @@ struct SettingsView: View {
 
         var body: some View {
             Section(title: "Your PC") {
-                Toggle("Show your clusters on your PC, in a browser", isOn: Binding(get: { web.isOn }, set: { web.isOn = $0 }))
-                    .toggleStyle(.checkbox)
+                Toggle("Show your clusters on your PC, in a browser", isOn: $web.isOn)
                     .font(.system(size: 12))
                 Text("Only your own devices on Tailscale can reach it, and only a browser you've paired here. Your messages go nowhere else.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

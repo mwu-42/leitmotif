@@ -37,15 +37,12 @@ for i in 0..<4 {
     stroke(arc)
 }
 // 勿's 横: the stroke across, from the first sweep to the outermost, which turns down from its end.
-let across = CGMutablePath()
-across.move(to: CGPoint(x: rx, y: 0))
-across.addLine(to: CGPoint(x: rx + 3 * step, y: 0))
-stroke(across)
 // Over it, one gap above, 日's foot, as long as it.
-let foot = CGMutablePath()
-foot.move(to: CGPoint(x: rx, y: step))
-foot.addLine(to: CGPoint(x: rx + 3 * step, y: step))
-stroke(foot)
+for y in [0, step] {
+    let bar = CGMutablePath()
+    bar.addLines(between: [CGPoint(x: rx, y: y), CGPoint(x: rx + 3 * step, y: y)])
+    stroke(bar)
+}
 
 let size: CGFloat = 1024
 let image = NSImage(size: NSSize(width: size, height: size))

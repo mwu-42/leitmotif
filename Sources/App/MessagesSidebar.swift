@@ -55,11 +55,8 @@ enum MessagesSidebar {
     /// The selected chat in the window's lists (the sidebar is the leftmost), scrolled into view: as the list
     /// reports it selected, or (a Catalyst list may not) the item within it that says it's selected.
     private static func scrollToSelected(_ pid: pid_t) -> Outcome {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-        guard let window = element(app, kAXFocusedWindowAttribute) ?? elements(app, kAXWindowsAttribute).first else { return .noWindow }
-        let lists = find(in: window, depth: 12, stoppingAtMatches: true) { [kAXTableRole, kAXOutlineRole, kAXListRole, "AXCollection"].contains(role(of: $0)) }
-            .sorted { (position(of: $0)?.x ?? .infinity) < (position(of: $1)?.x ?? .infinity) }
+        guard let window = window(pid) else { return .noWindow }
+        let lists = lists(in: window)
         guard !lists.isEmpty else { return .noList }
         var sawSelection = false
         for list in lists {
@@ -80,28 +77,38 @@ enum MessagesSidebar {
     /// the strip along the window's top that holds its own buttons is, if Accessibility is allowed and they can
     /// be found. Slow: off the main thread.
     static func measure(_ pid: pid_t) -> (width: CGFloat?, top: CGFloat?) {
-        guard allowed else { return (nil, nil) }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-        guard let window = element(app, kAXFocusedWindowAttribute) ?? elements(app, kAXWindowsAttribute).first,
-              let corner = position(of: window) else { return (nil, nil) }
+        guard allowed, let window = window(pid), let corner = position(of: window) else { return (nil, nil) }
         var top: CGFloat?
         // The buttons sit in the middle of the strip.
         if let close = element(window, kAXCloseButtonAttribute), let y = position(of: close)?.y, let size = size(of: close) {
             let strip = 2 * (y - corner.y) + size.height
             if strip > 20, strip < 120 { top = strip }
         }
-        let lists = find(in: window, depth: 12, stoppingAtMatches: true) { [kAXTableRole, kAXOutlineRole, kAXListRole, "AXCollection"].contains(role(of: $0)) }
-        guard let list = lists.min(by: { (position(of: $0)?.x ?? .infinity) < (position(of: $1)?.x ?? .infinity) }),
-              let x = position(of: list)?.x, let size = size(of: list) else { return (nil, top) }
+        guard let list = lists(in: window).first, let x = position(of: list)?.x, let size = size(of: list) else { return (nil, top) }
         let reach = x + size.width - corner.x
         return (reach > 120 ? reach : nil, top)
     }
 
-    private static func size(of element: AXUIElement) -> CGSize? {
-        guard let value = value(of: element, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        var size = CGSize.zero
-        return AXValueGetValue(value as! AXValue, .cgSize, &size) ? size : nil
+    /// Messages' window (the focused one, or its first), asked with a short timeout.
+    private static func window(_ pid: pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.5)
+        return element(app, kAXFocusedWindowAttribute) ?? elements(app, kAXWindowsAttribute).first
+    }
+
+    /// The window's lists, leftmost (the sidebar) first.
+    private static func lists(in window: AXUIElement) -> [AXUIElement] {
+        find(in: window, depth: 12, stoppingAtMatches: true) { [kAXTableRole, kAXOutlineRole, kAXListRole, "AXCollection"].contains(role(of: $0)) }
+            .map { ($0, position(of: $0)?.x ?? .infinity) }.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    private static func size(of element: AXUIElement) -> CGSize? { geometry(element, kAXSizeAttribute, .cgSize, CGSize.zero) }
+    private static func position(of element: AXUIElement) -> CGPoint? { geometry(element, kAXPositionAttribute, .cgPoint, CGPoint.zero) }
+
+    private static func geometry<T: BitwiseCopyable>(_ element: AXUIElement, _ attribute: String, _ type: AXValueType, _ empty: T) -> T? {
+        guard let value = value(of: element, attribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var result = empty
+        return AXValueGetValue(value as! AXValue, type, &result) ? result : nil
     }
 
     private static func value(of element: AXUIElement, _ attribute: String) -> AnyObject? {
@@ -120,21 +127,21 @@ enum MessagesSidebar {
 
     private static func role(of element: AXUIElement) -> String { value(of: element, kAXRoleAttribute) as? String ?? "" }
 
-    private static func position(of element: AXUIElement) -> CGPoint? {
-        guard let value = value(of: element, kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        var point = CGPoint.zero
-        return AXValueGetValue(value as! AXValue, .cgPoint, &point) ? point : nil
-    }
-
     /// Elements under `root` (breadth first, `depth` levels down at most) that `match`; with
     /// `stoppingAtMatches`, not looking inside one (a list's thousands of rows aren't walked).
     private static func find(in root: AXUIElement, depth: Int, stoppingAtMatches: Bool = false, _ match: (AXUIElement) -> Bool) -> [AXUIElement] {
         var found: [AXUIElement] = [], level = [root]
         for _ in 0..<depth where !level.isEmpty {
-            let next = level.flatMap { elements($0, kAXChildrenAttribute) }
-            let hits = next.filter(match)
-            found += hits
-            level = stoppingAtMatches ? next.filter { !match($0) } : next
+            var next: [AXUIElement] = []
+            // Each asked once (each ask is a round trip to Messages).
+            for child in level.flatMap({ elements($0, kAXChildrenAttribute) }) {
+                if match(child) {
+                    found.append(child)
+                    if stoppingAtMatches { continue }
+                }
+                next.append(child)
+            }
+            level = next
         }
         return found
     }

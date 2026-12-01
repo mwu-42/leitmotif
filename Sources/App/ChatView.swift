@@ -16,7 +16,6 @@ struct ChatView: View {
     @Local private var files: [URL] = []
     @Local private var sending = false
     @Local private var problem: String?
-    @Local private var loaded: Date??
     @FocusState private var typing: Bool
     @Environment(\.dismiss) private var dismiss
 

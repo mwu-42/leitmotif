@@ -94,11 +94,10 @@ final class Library: ObservableObject {
         }
     }
 
-    /// Reads Messages now, and waits for it (for tests and the command line). `whole` looks at every
-    /// message again for each chat's newest.
-    func reload(whole: Bool = false) async {
+    /// Reads Messages now, and waits for it (for the tests).
+    func reload() async {
         let (reader, names) = (self.reader, self.names)
-        let since = whole ? nil : sinceForRead()
+        let since = sinceForRead()
         let now = MessagesReader.signature(of: reader.url)
         let result = await Task.detached { Result { () throws(ReadError) -> (chats: [Chat], newest: Newest) in try reader.chats(names: names, since: since) } }.value
         take(result, signature: now, whole: since == nil)
@@ -114,8 +113,11 @@ final class Library: ObservableObject {
             self.signature = signature
             self.newest = newest
             if whole { wholeRead = Date() }
-            if state != .readable { Self.log.notice("Messages read: \(found.count, privacy: .public) chats") }
-            state = .readable
+            // Set only when it changes: each setting redraws everything that shows the library.
+            if state != .readable {
+                Self.log.notice("Messages read: \(found.count, privacy: .public) chats")
+                state = .readable
+            }
             if found != chats {
                 chats = found
                 byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -135,8 +137,8 @@ final class Library: ObservableObject {
             if next != state {
                 if case let .unexpected(why) = next { Self.log.error("Couldn't read Messages: \(why, privacy: .public)") }
                 else { Self.log.notice("Can't read Messages: no Full Disk Access") }
+                state = next
             }
-            state = next
         }
         writeSnapshot()
         if let forced = readAgain {

@@ -98,11 +98,11 @@ echo "Built $APP"
 
 # The app (not a command-line leitmotif, which runs with a subcommand).
 running=0
-if pgrep -f 'leitmotif\.app/Contents/MacOS/leitmotif$' >/dev/null && [[ $replace == no ]]; then
-    echo "leitmotif is running, so it's left as it is: built $APP only. ./build.sh --replace quits it and installs this."
-    exit 0
-fi
 if pgrep -f 'leitmotif\.app/Contents/MacOS/leitmotif$' >/dev/null; then
+    if [[ $replace == no ]]; then
+        echo "leitmotif is running, so it's left as it is: built $APP only. ./build.sh --replace quits it and installs this."
+        exit 0
+    fi
     running=1
     osascript -e 'quit app id "local.leitmotif"' >/dev/null 2>&1 || true
     for _ in $(seq 1 50); do pgrep -f 'leitmotif\.app/Contents/MacOS/leitmotif$' >/dev/null || break; sleep 0.1; done
