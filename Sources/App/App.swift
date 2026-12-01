@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Keeps macOS from napping leitmotif while its window's closed: Oyl's snapshot and the PC page
     /// depend on its looking at Messages each second.
     private var awake: NSObjectProtocol?
+    private var resigned: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "following Messages for the clusters")
@@ -37,6 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.showClusters = { [weak self] in self?.showWindow() }
         model.backToNotch = { [weak self] in self?.backToNotch() }
         Swipes.shared.start()
+        // Clicking off the clusters while they're over Messages (into Messages, or anywhere) puts them away.
+        resigned = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, SidebarDock.shared.docked else { return }
+                self.backToNotch(activating: false)
+            }
+        }
         model.panelChanged = { [weak self] in self?.panel.update() }
         // Messages is first read once people's names are in (or not long after), so the snapshot isn't
         // written with numbers and then again with names.
@@ -72,10 +80,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    /// The window put away, and Messages brought forward, with the notch on it.
-    func backToNotch() {
+    /// The window put away, and Messages brought forward (unless another app's being clicked into), with the
+    /// notch on it.
+    func backToNotch(activating: Bool = true) {
         window?.orderOut(nil)
         SidebarDock.shared.undock(restore: true)
+        model.docked = false
+        panel.update()
+        guard activating else { return }
         if let messages = NSRunningApplication.runningApplications(withBundleIdentifier: PanelController.messages).first {
             messages.activate()
         } else {
@@ -99,13 +111,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.window = window
         }
         // Over Messages' own list of chats, when Messages is open (and that's wanted).
-        if let window { SidebarDock.shared.open(window, enabled: library.dock) }
+        if let window { model.docked = SidebarDock.shared.open(window, enabled: library.dock) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
         panel.update()
     }
 
-    func windowDidMove(_ notification: Notification) { SidebarDock.shared.moved() }
+    func windowDidMove(_ notification: Notification) {
+        SidebarDock.shared.moved()
+        if model.docked != SidebarDock.shared.docked { model.docked = SidebarDock.shared.docked }
+    }
     func windowDidResize(_ notification: Notification) { SidebarDock.shared.resized() }
 }
 
@@ -120,6 +135,8 @@ final class AppModel: ObservableObject {
     @Published var contacts: CNAuthorizationStatus
     @Published var sheet: Sheet?
     @Published var renaming: String?
+    /// Over Messages' list (its own window buttons hidden).
+    @Published var docked = false
     /// Brings the clusters' window up (from the panel beside Messages).
     var showClusters: () -> Void = {}
     /// Tells the panel its setting changed.

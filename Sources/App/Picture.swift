@@ -71,7 +71,10 @@ enum Picture {
                 }
                 root = AnyView(RootView(model: model, library: library))
                 // "narrow": as wide as Messages' list, where it opens over Messages.
-                if arguments.contains("narrow") { size = NSSize(width: SidebarDock.usual, height: 640) }
+                if arguments.contains("narrow") {
+                    size = NSSize(width: SidebarDock.usual, height: 640)
+                    model.docked = true
+                }
             }
             let view = NSHostingView(rootView: root.frame(width: size.width, height: size.height).background(Theme.window))
             view.frame = NSRect(origin: .zero, size: size)

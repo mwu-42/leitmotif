@@ -74,7 +74,7 @@ struct TopBar: View {
                 .accessibilityLabel("Settings")
         }
         .buttonStyle(.borderless)
-        .padding(.leading, 80) // the window's buttons
+        .padding(.leading, model.docked ? 14 : 80) // the window's buttons, but over Messages (hidden there)
         .padding(.trailing, 14)
         .frame(height: 38)
     }

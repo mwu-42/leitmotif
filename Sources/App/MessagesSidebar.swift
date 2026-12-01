@@ -76,19 +76,26 @@ enum MessagesSidebar {
         return sawSelection ? .wouldntScroll : .noSelection
     }
 
-    /// How far Messages' list of chats reaches across its window (from the window's left edge), if Accessibility
-    /// is allowed and the list can be found. Slow: off the main thread.
-    static func listWidth(_ pid: pid_t) -> CGFloat? {
-        guard allowed else { return nil }
+    /// How far Messages' list of chats reaches across its window (from the window's left edge), and how tall
+    /// the strip along the window's top that holds its own buttons is, if Accessibility is allowed and they can
+    /// be found. Slow: off the main thread.
+    static func measure(_ pid: pid_t) -> (width: CGFloat?, top: CGFloat?) {
+        guard allowed else { return (nil, nil) }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.5)
         guard let window = element(app, kAXFocusedWindowAttribute) ?? elements(app, kAXWindowsAttribute).first,
-              let left = position(of: window)?.x else { return nil }
+              let corner = position(of: window) else { return (nil, nil) }
+        var top: CGFloat?
+        // The buttons sit in the middle of the strip.
+        if let close = element(window, kAXCloseButtonAttribute), let y = position(of: close)?.y, let size = size(of: close) {
+            let strip = 2 * (y - corner.y) + size.height
+            if strip > 20, strip < 120 { top = strip }
+        }
         let lists = find(in: window, depth: 12, stoppingAtMatches: true) { [kAXTableRole, kAXOutlineRole, kAXListRole, "AXCollection"].contains(role(of: $0)) }
         guard let list = lists.min(by: { (position(of: $0)?.x ?? .infinity) < (position(of: $1)?.x ?? .infinity) }),
-              let x = position(of: list)?.x, let size = size(of: list) else { return nil }
-        let reach = x + size.width - left
-        return reach > 120 ? reach : nil
+              let x = position(of: list)?.x, let size = size(of: list) else { return (nil, top) }
+        let reach = x + size.width - corner.x
+        return (reach > 120 ? reach : nil, top)
     }
 
     private static func size(of element: AXUIElement) -> CGSize? {
