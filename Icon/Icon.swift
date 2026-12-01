@@ -2,8 +2,8 @@ import AppKit
 
 // leitmotif's icon: a mark made from 易 ("change", the character on dredg's album Leitmotif). Its 日 is a
 // message bubble with a bar across it; its 勿 is the bubble's foot run on to the right and four sweeps hanging
-// from it, arcs of one ellipse after another (a motif, repeating), the first one the bubble's tail. White on a
-// graphite tile, toyl's family. Drawn at 1024 points; make.sh makes the .icns from it.
+// from it, arcs of one ellipse after another (a motif, repeating), the first one the bubble's tail. Ink on paper,
+// in black and white only, signed with a seal. Drawn at 1024 points; make.sh makes the .icns from it.
 
 let weight: CGFloat = 58
 var shapes: [CGPath] = []  // filled one by one, so where they overlap stays white
@@ -52,33 +52,53 @@ let image = NSImage(size: NSSize(width: size, height: size))
 image.lockFocus()
 let context = NSGraphicsContext.current!.cgContext
 
-// The tile, on Apple's icon grid: 824 square, corners about 185, graphite darkening downwards.
+let space = CGColorSpace(name: CGColorSpace.sRGB)!
+func grey(_ white: CGFloat, _ alpha: CGFloat = 1) -> CGColor { CGColor(colorSpace: space, components: [white, white, white, alpha])! }
+let ink = grey(0.08)
+
+// The tile, on Apple's icon grid (824 square, corners about 185): paper, greying a little to the lower right,
+// its rim catching the light.
 let tile = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 186, cornerHeight: 186, transform: nil)
 context.saveGState()
-context.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: NSColor(white: 0, alpha: 0.3).cgColor)
+context.setShadow(offset: CGSize(width: 0, height: -12), blur: 28, color: grey(0, 0.3))
 context.addPath(tile)
-context.setFillColor(NSColor.black.cgColor)
+context.setFillColor(grey(1))
 context.fillPath()
 context.restoreGState()
 context.saveGState()
 context.addPath(tile)
 context.clip()
-let graphite = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                          colors: [NSColor(white: 0.17, alpha: 1).cgColor, NSColor(white: 0.02, alpha: 1).cgColor] as CFArray, locations: [0, 1])!
-context.drawLinearGradient(graphite, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+let paper = CGGradient(colorsSpace: space, colors: [grey(1), grey(0.91)] as CFArray, locations: nil)!
+context.drawLinearGradient(paper, start: CGPoint(x: 300, y: 924), end: CGPoint(x: 724, y: 100), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
 context.restoreGState()
+context.addPath(tile)
+context.setLineWidth(6)
+context.setStrokeColor(grey(1, 0.6))
+context.strokePath()
 
 // The mark, 600 across at most, centred on its outline.
 let box = shapes.map(\.boundingBoxOfPath).reduce(CGRect.null) { $0.union($1) }
 let scale = 600 / max(box.width, box.height)
+context.saveGState()
 context.translateBy(x: size / 2, y: size / 2)
 context.scaleBy(x: scale, y: scale)
 context.translateBy(x: -box.midX, y: -box.midY)
-context.setFillColor(NSColor.white.cgColor)
+context.setFillColor(ink)
 for shape in shapes {
     context.addPath(shape)
     context.fillPath()
 }
+context.restoreGState()
+
+// The seal, low on the right, as a scroll is signed.
+let seal = CGRect(x: 700, y: 188, width: 92, height: 92)
+context.addPath(CGPath(roundedRect: seal, cornerWidth: 14, cornerHeight: 14, transform: nil))
+context.setFillColor(ink)
+context.fillPath()
+context.addPath(CGPath(roundedRect: seal.insetBy(dx: 20, dy: 24), cornerWidth: 12, cornerHeight: 12, transform: nil))
+context.setStrokeColor(grey(0.97))
+context.setLineWidth(9)
+context.strokePath()
 
 image.unlockFocus()
 
