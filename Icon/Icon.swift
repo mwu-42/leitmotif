@@ -1,27 +1,19 @@
 import AppKit
 
-// leitmotif's icon: a mark made from 易 ("change", the character on dredg's album Leitmotif). Its 日 is a
-// message bubble with a bar across it; its 勿 is the bubble's foot run on to the right and four sweeps hanging
-// from it, arcs of one ellipse after another (a motif, repeating), the first one the bubble's tail. White ink on
-// black paper, in black and white only, signed with a seal. Drawn at 1024 points; make.sh makes the .icns from it.
+// leitmotif's icon: a mark made from the lower half of 易 ("change", the character on dredg's album Leitmotif),
+// its 勿: a stroke across, turning down at its right end, and four sweeps hanging from it, arcs of one ellipse
+// after another (a motif, repeating). White ink on black paper, in black and white only. Drawn at 1024 points; make.sh makes the .icns from it.
 
 let weight: CGFloat = 58
 var shapes: [CGPath] = []  // filled one by one, so where they overlap stays white
 func stroke(_ path: CGPath) { shapes.append(path.copy(strokingWithWidth: weight, lineCap: .round, lineJoin: .round, miterLimit: 1)) }
 
-// 日: the bubble and its bar.
-let bubble = CGRect(x: 0, y: 0, width: 330, height: 250)
-stroke(CGPath(roundedRect: bubble, cornerWidth: 74, cornerHeight: 74, transform: nil))
-let bar = CGMutablePath()
-bar.move(to: CGPoint(x: bubble.minX, y: bubble.midY))
-bar.addLine(to: CGPoint(x: bubble.maxX, y: bubble.midY))
-stroke(bar)
-// 勿's 横: the bubble's foot, on to the right, where the outermost sweep turns down from it.
-let right = bubble.maxX + 150
-let foot = CGMutablePath()
-foot.move(to: CGPoint(x: bubble.maxX - 74, y: 0))
-foot.addLine(to: CGPoint(x: right, y: 0))
-stroke(foot)
+// 勿's 横: the stroke across, from the first sweep to where the outermost one turns down from it.
+let left: CGFloat = 100, right: CGFloat = 480
+let across = CGMutablePath()
+across.move(to: CGPoint(x: left, y: 0))
+across.addLine(to: CGPoint(x: right, y: 0))
+stroke(across)
 
 // The sweeps: from the foot, down and away to the left, along similar ellipses about a point off to the
 // left, tapering to a rounded tip.
@@ -44,7 +36,7 @@ func sweep(across rx: CGFloat, to end: CGFloat) {
     let tip = CGPoint(x: (upper.last!.x + lower.last!.x) / 2, y: (upper.last!.y + lower.last!.y) / 2), r = weight * (1 - taper) / 2
     shapes.append(CGPath(ellipseIn: CGRect(x: tip.x - r, y: tip.y - r, width: 2 * r, height: 2 * r), transform: nil))
 }
-let outer = right - centre.x, inner = bubble.minX + 100 - centre.x
+let outer = right - centre.x, inner = left - centre.x
 for i in 0..<4 { sweep(across: outer - CGFloat(i) * (outer - inner) / 3, to: -(i == 0 ? 78 : 70) * .pi / 180) }
 
 let size: CGFloat = 1024
@@ -76,9 +68,9 @@ context.setLineWidth(6)
 context.setStrokeColor(grey(1, 0.12))
 context.strokePath()
 
-// The mark, 600 across at most, centred on its outline.
+// The mark, 560 across at most, centred on its outline.
 let box = shapes.map(\.boundingBoxOfPath).reduce(CGRect.null) { $0.union($1) }
-let scale = 600 / max(box.width, box.height)
+let scale = 560 / max(box.width, box.height)
 context.saveGState()
 context.translateBy(x: size / 2, y: size / 2)
 context.scaleBy(x: scale, y: scale)
@@ -89,16 +81,6 @@ for shape in shapes {
     context.fillPath()
 }
 context.restoreGState()
-
-// The seal, low on the right, as a scroll is signed.
-let seal = CGRect(x: 700, y: 188, width: 92, height: 92)
-context.addPath(CGPath(roundedRect: seal, cornerWidth: 14, cornerHeight: 14, transform: nil))
-context.setFillColor(ink)
-context.fillPath()
-context.addPath(CGPath(roundedRect: seal.insetBy(dx: 20, dy: 24), cornerWidth: 12, cornerHeight: 12, transform: nil))
-context.setStrokeColor(grey(0.04))
-context.setLineWidth(9)
-context.strokePath()
 
 image.unlockFocus()
 
