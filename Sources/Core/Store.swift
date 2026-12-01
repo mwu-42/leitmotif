@@ -84,6 +84,8 @@ struct StoreFile: Codable, Equatable, Sendable {
     var reveal = true
     /// The clusters' window opened over Messages' own list of chats.
     var dock = true
+    /// The few lines on how to use leitmotif have been seen (they're shown at launch till then).
+    var introduced = false
     var browsers: [Browser] = []
 
     init(salt: String) { self.salt = salt }
@@ -102,12 +104,13 @@ struct StoreFile: Codable, Equatable, Sendable {
         panel = try c.decodeIfPresent(Bool.self, forKey: .panel) ?? true
         reveal = try c.decodeIfPresent(Bool.self, forKey: .reveal) ?? true
         dock = try c.decodeIfPresent(Bool.self, forKey: .dock) ?? true
+        introduced = try c.decodeIfPresent(Bool.self, forKey: .introduced) ?? false
         browsers = (try? c.decodeIfPresent([Browser].self, forKey: .browsers)) ?? []
     }
 
     /// leitmotif.json is leitmotif's own (no one else reads it), so it keeps its old spelling.
     enum CodingKeys: String, CodingKey {
-        case leitmotif, salt, web, panel, reveal, dock, browsers
+        case leitmotif, salt, web, panel, reveal, dock, introduced, browsers
         case clusters = "boards"
     }
 

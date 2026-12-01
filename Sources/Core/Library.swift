@@ -327,6 +327,11 @@ final class Library: ObservableObject {
         set { change { $0.dock = newValue } }
     }
 
+    var introduced: Bool {
+        get { store.introduced }
+        set { change { $0.introduced = newValue } }
+    }
+
     func keep(browsers: [Browser]) { change { $0.browsers = browsers } }
 
     private static func cleanName(_ name: String, or fallback: String) -> String {

@@ -40,6 +40,45 @@ struct RootView: View {
             case let .addChats(cluster, sub): AddChats(model: model, library: library, clusterID: cluster, sub: sub)
             case .settings: SettingsView(model: model, library: library)
             case let .chat(chat): ChatView(model: model, library: library, chatID: chat)
+            case .intro: Intro(library: library)
+            }
+        }
+    }
+}
+
+/// How to use leitmotif, in a few lines: shown at launch till it's been read.
+struct Intro: View {
+    let library: Library
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("leitmotif").font(.headline)
+            Line(symbol: "rectangle.lefthalf.inset.filled", text: "Point at the left edge of Messages' window to open your clusters.")
+            Line(symbol: "plus", text: "Make clusters here. Drag to arrange; swipe a chat left to remove it.")
+            Line(symbol: "cursorarrow.click", text: "Click a chat to open it in Messages.")
+            Line(symbol: "slider.horizontal.3", text: "This, in the notch, brings this window back. Click off it to close it.")
+            HStack {
+                Spacer()
+                Button("Got it") {
+                    library.introduced = true
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 300)
+    }
+
+    private struct Line: View {
+        let symbol: String
+        let text: String
+
+        var body: some View {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
+                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

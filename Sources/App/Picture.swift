@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// `leitmotif __snapshot <file.png> [clusters|settings|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread] [dark] [contacts]`: draws the window (or
+/// `leitmotif __snapshot <file.png> [clusters|settings|intro|add:<n>|chat:<n>|notch|notch-popped|notch-open|notch-spread] [dark] [contacts]`: draws the window (or
 /// a sheet) into a picture without showing anything: no Dock icon, no window on screen, nothing brought
 /// forward. Only with a scratch `LEITMOTIF_HOME` and a synthetic `LEITMOTIF_CHATDB` (make one with
 /// `build/test/leitmotif-tests --demo`). Never asks for Contacts or sends anything.
@@ -32,6 +32,9 @@ enum Picture {
             case "settings":
                 root = AnyView(SettingsView(model: model, library: library))
                 size = NSSize(width: 460, height: 560)
+            case "intro":
+                root = AnyView(Intro(library: library))
+                size = NSSize(width: 300, height: 300)
             case let add where add.hasPrefix("add:"):
                 let index = Int(add.dropFirst(4)) ?? 0
                 guard library.store.clusters.indices.contains(index) else { return 2 }

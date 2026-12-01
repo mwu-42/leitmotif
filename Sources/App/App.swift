@@ -65,6 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
         panel.start()
         showWindow()
+        // How to use it, till it's been read.
+        if !library.introduced { model.sheet = .intro }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -145,12 +147,13 @@ final class AppModel: ObservableObject {
     var backToNotch: () -> Void = {}
 
     enum Sheet: Identifiable {
-        case addChats(cluster: String, sub: String?), settings, chat(String)
+        case addChats(cluster: String, sub: String?), settings, chat(String), intro
         var id: String {
             switch self {
             case let .addChats(cluster, sub): return "add-" + cluster + (sub.map { "-" + $0 } ?? "")
             case .settings: return "settings"
             case let .chat(chat): return "chat-" + chat
+            case .intro: return "intro"
             }
         }
     }
