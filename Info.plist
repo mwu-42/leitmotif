@@ -6,6 +6,8 @@
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>leitmotif</string>
+	<key>CFBundleIconFile</key>
+	<string>leitmotif</string>
 	<key>CFBundleExecutable</key>
 	<string>leitmotif</string>
 	<key>CFBundleIdentifier</key>

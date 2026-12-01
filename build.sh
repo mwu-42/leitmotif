@@ -36,6 +36,8 @@ INSTALLED="$HOME/Applications/leitmotif.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Info.plist "$APP/Contents/Info.plist"
+[[ -f Icon/leitmotif.icns ]] || Icon/make.sh
+cp Icon/leitmotif.icns "$APP/Contents/Resources/leitmotif.icns"
 
 # shellcheck disable=SC2086
 swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 -parse-as-library \

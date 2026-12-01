@@ -12,3 +12,5 @@ build/
 export*/
 # Which parts this Mac's builds leave out (./build.sh --without …).
 .leitmotif-build
+# Drawn by Icon/make.sh; the .icns made from it is what the build uses.
+Icon/leitmotif.png
