@@ -146,6 +146,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.titleVisibility = .hidden
             window.minSize = NSSize(width: 240, height: 320)
             window.isReleasedWhenClosed = false
+            // Brought up from the menu bar (or the notch), it comes to the desktop you're on, rather than taking you
+            // to the one it was last shown on.
+            window.collectionBehavior.insert(.moveToActiveSpace)
             window.contentView = NSHostingView(rootView: RootView(model: model, library: library))
             window.setFrameAutosaveName("clusters")
             if !window.setFrameUsingName("clusters") { window.center() }
