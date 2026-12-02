@@ -14,6 +14,30 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(model: model, library: library)
+            // Settings is a page of the window, pushed in from the side (as an iPhone's are), not a sheet over it.
+            ZStack(alignment: .top) {
+                if model.settings {
+                    SettingsView(model: model, library: library)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else {
+                    clusters.transition(.move(edge: .leading).combined(with: .opacity))
+                }
+            }
+            .clipped()
+        }
+        .frame(minWidth: 240, minHeight: 320)
+        .background(Theme.window)
+        .sheet(item: $model.sheet) { sheet in
+            switch sheet {
+            case let .addChats(cluster, sub): AddChats(library: library, clusterID: cluster, sub: sub)
+            case let .chat(chat): ChatView(model: model, library: library, chatID: chat)
+            case .intro: Intro(library: library)
+            }
+        }
+    }
+
+    private var clusters: some View {
+        VStack(spacing: 0) {
             switch library.state {
             case .notPermitted: AccessBanner(model: model)
             case let .unexpected(why): Banner(symbol: "exclamationmark.triangle", title: "leitmotif couldn't make sense of Messages' database",
@@ -38,16 +62,6 @@ struct RootView: View {
                 NoClusters(model: model, library: library)
             } else {
                 ClustersView(model: model, library: library)
-            }
-        }
-        .frame(minWidth: 240, minHeight: 320)
-        .background(Theme.window)
-        .sheet(item: $model.sheet) { sheet in
-            switch sheet {
-            case let .addChats(cluster, sub): AddChats(library: library, clusterID: cluster, sub: sub)
-            case .settings: SettingsView(model: model, library: library)
-            case let .chat(chat): ChatView(model: model, library: library, chatID: chat)
-            case .intro: Intro(library: library)
             }
         }
     }
@@ -96,6 +110,8 @@ enum Theme {
     static let column = Color(nsColor: .controlBackgroundColor)
     static let line = Color.primary.opacity(0.08)
     static let unread = Color.accentColor
+    /// Going between the window's pages.
+    static let page = Animation.spring(response: 0.36, dampingFraction: 0.88)
 }
 
 struct TopBar: View {
@@ -104,24 +120,37 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("leitmotif").font(.system(size: 13, weight: .semibold))
-            if let version = AppModel.version {
-                Text(version).font(.system(size: 11)).foregroundStyle(.tertiary)
-                    .help(AppModel.commit.map { "Built from \($0)" } ?? "")
+            if model.settings {
+                Button { withAnimation(Theme.page) { model.settings = false } } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left").font(.system(size: 12, weight: .semibold))
+                        Text("leitmotif").font(.system(size: 13, weight: .semibold))
+                    }
+                }
+                .keyboardShortcut(.cancelAction)
+                .help("Back to your clusters").accessibilityLabel("Back to your clusters")
+            } else {
+                Text("leitmotif").font(.system(size: 13, weight: .semibold))
+                if let version = AppModel.version {
+                    Text(version).font(.system(size: 11)).foregroundStyle(.tertiary)
+                        .help(AppModel.commit.map { "Built from \($0)" } ?? "")
+                }
+                let unread = library.unreadOnClusters
+                if unread > 0, library.readable { Text("\(unread) new").font(.system(size: 12)).foregroundStyle(.secondary) }
             }
-            let unread = library.unreadOnClusters
-            if unread > 0, library.readable { Text("\(unread) new").font(.system(size: 12)).foregroundStyle(.secondary) }
             Spacer(minLength: 4)
-            // Its words when there's room; just its mark at a sidebar's width.
-            ViewThatFits(in: .horizontal) {
-                Button { model.renaming = library.addCluster(named: "") } label: { Label("New cluster", systemImage: "plus") }
-                Button { model.renaming = library.addCluster(named: "") } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("New cluster")
+            if !model.settings {
+                // Its words when there's room; just its mark at a sidebar's width.
+                ViewThatFits(in: .horizontal) {
+                    Button { model.renaming = library.addCluster(named: "") } label: { Label("New cluster", systemImage: "plus") }
+                    Button { model.renaming = library.addCluster(named: "") } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("New cluster")
+                }
+                .help("Make a cluster: a group of chats, named as you like")
             }
-            .help("Make a cluster: a group of chats, named as you like")
-            Button { model.sheet = .settings } label: { Image(systemName: "gearshape") }
-                .help("Settings: Messages, Contacts, your PC")
-                .accessibilityLabel("Settings")
+            Button { withAnimation(Theme.page) { model.settings.toggle() } } label: { Image(systemName: model.settings ? "gearshape.fill" : "gearshape") }
+                .help(model.settings ? "Back to your clusters" : "Settings: Messages, Contacts, your PC")
+                .accessibilityLabel(model.settings ? "Back to your clusters" : "Settings")
         }
         .buttonStyle(.borderless)
         .padding(.leading, model.docked ? 14 : 80) // the window's buttons, but over Messages (hidden there)
@@ -751,15 +780,14 @@ struct AddChats: View {
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var library: Library
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        ScrollView(.vertical) { page }.scrollIndicators(.automatic)
+    }
+
+    private var page: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Settings").font(.headline)
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
+            Text("Settings").font(.system(size: 20, weight: .bold))
             Section(title: "Messages") {
                 switch library.state {
                 case .readable: Row(symbol: "checkmark.circle.fill", tint: .green, text: "leitmotif can read Messages (\(library.chats.count) chats).")
@@ -807,6 +835,11 @@ struct SettingsView: View {
             if let web = model.web { PCSection(web: web) }
             #endif
             Section(title: "leitmotif " + (AppModel.version ?? "")) {
+                Toggle("Show leitmotif in the menu bar instead of the Dock", isOn: Binding(get: { library.menuBar }, set: {
+                    library.menuBar = $0
+                    model.placeChanged()
+                }))
+                .font(.system(size: 12))
                 if AppModel.source == nil {
                     Text("This build doesn't know the folder it was built from, so it can't look for updates. Build it with ./build.sh.")
                         .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -822,9 +855,11 @@ struct SettingsView: View {
             Spacer(minLength: 0)
         }
         .toggleStyle(.checkbox)
-        .padding(18)
-        .frame(width: 460)
-        .frame(minHeight: 300)
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
+        .frame(maxWidth: 560, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var updateStatus: String {

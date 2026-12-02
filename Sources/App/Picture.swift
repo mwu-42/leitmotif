@@ -32,8 +32,11 @@ enum Picture {
             var size = NSSize(width: 1100, height: 640)
             switch mode {
             case "settings":
-                root = AnyView(SettingsView(model: model, library: library))
-                size = NSSize(width: 460, height: 560)
+                // The window's Settings page ("narrow": as wide as Messages' list, over it).
+                model.settings = true
+                model.docked = arguments.contains("narrow")
+                root = AnyView(RootView(model: model, library: library))
+                size = NSSize(width: model.docked ? SidebarDock.usual : 520, height: 700)
             case "intro":
                 root = AnyView(Intro(library: library))
                 size = NSSize(width: 300, height: 300)

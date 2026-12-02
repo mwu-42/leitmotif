@@ -175,7 +175,7 @@ enum Tests {
         let older = Data(#"{"leitmotif": 1, "salt": "abc", "clusters": [{"id": "b1", "name": "School", "chats": ["c1"]}], "later": true}"#.utf8)
         try? older.write(to: url)
         let tolerant = StoreFile.loadOrCreate(at: url)
-        check(tolerant.salt == "abc" && tolerant.clusters.first?.chats == ["c1"] && tolerant.panel && !tolerant.web && !tolerant.introduced && tolerant.updates && tolerant.checkedUpdates == nil, "a store missing fields (or with new ones) keeps its clusters and salt")
+        check(tolerant.salt == "abc" && tolerant.clusters.first?.chats == ["c1"] && tolerant.panel && !tolerant.web && !tolerant.introduced && tolerant.updates && tolerant.checkedUpdates == nil && tolerant.menuBar, "a store missing fields (or with new ones) keeps its clusters and salt")
         // From before clusters had their name: "boards" in leitmotif.json, and boards.json beside it.
         let named = scratch.appendingPathComponent("renamed", isDirectory: true)
         try? FileManager.default.createDirectory(at: named, withIntermediateDirectories: true)

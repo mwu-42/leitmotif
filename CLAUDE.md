@@ -58,7 +58,8 @@ leitmotif __snapshot /tmp/w.png web|web-chat [dark]   # the PC page: the real se
     byte for byte), `Attachments.swift` (kinds, safe names, small photos), `Updates.swift` (is this copy of
     the source behind the branch it follows: `git fetch`, then a count).
 - `Sources/App`: `Main.swift` (the app, or a subcommand), `App.swift`, the window (`Views.swift`), the reply
-  sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`), Messages' list scrolled to a chat
+  sheet (`ChatView.swift`), the notch on Messages' window (`Panel.swift`) and rearranging it by dragging
+  (`Rearrange.swift`), leitmotif's mark in the menu bar (`MenuBar.swift`), Messages' list scrolled to a chat
   (`MessagesSidebar.swift`, through Accessibility), the clusters' window docked over that list
   (`SidebarDock.swift`), `Osascript.swift` (the real runner), `Picture.swift`
   (offscreen pictures).

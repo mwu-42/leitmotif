@@ -49,7 +49,9 @@ switches off in Privacy & Security. Files it sent are in `~/Library/Messages/Att
 - **Over Messages' list:** the clusters' window opens over Messages' own list of chats, as its sidebar, under
   Messages' own window buttons; clicking off it shows Messages' list again (a setting turns this off).
 - **The notch** on Messages' window, tucked away till the pointer comes near, opens into the clusters as piles
-  of faces (group photos from Messages, or chosen in leitmotif). It never covers Messages.
+  of faces (group photos from Messages, or chosen in leitmotif), rearranged by dragging. It never covers Messages.
+- **In the menu bar,** a small mark (not a Dock icon; Settings can put it back in the Dock) opens it, its
+  Settings, or looks for updates.
 - **The PC page** shows the same clusters, reads chats with their photos and videos, and sends.
 - **For Oyl** (an optional companion app): `clusters.json` and `leitmotif clusters --json`; see
   `docs/oyl-integration.md` and `docs/oyl-changes.md`.

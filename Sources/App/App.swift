@@ -32,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// depend on its looking at Messages each second.
     private var awake: NSObjectProtocol?
     private var resigned: NSObjectProtocol?
+    private let menuBar = MenuBar()
+    /// Moving between the menu bar and the Dock can put leitmotif behind for a moment: the window stays open.
+    private var moving = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "following Messages for the clusters")
@@ -39,10 +42,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.showClusters = { [weak self] in self?.showWindow() }
         model.backToNotch = { [weak self] in self?.backToNotch() }
         Swipes.shared.start()
+        menuBar.show(inMenuBar: library.menuBar, for: self)
+        model.placeChanged = { [weak self] in
+            guard let self else { return }
+            self.moving = true
+            self.menuBar.show(inMenuBar: self.library.menuBar, for: self)
+            NSApp.activate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.moving = false }
+        }
         // Clicking off the clusters while they're over Messages (into Messages, or anywhere) puts them away.
         resigned = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, SidebarDock.shared.docked else { return }
+                guard let self, SidebarDock.shared.docked, !self.moving else { return }
                 self.backToNotch(activating: false)
             }
         }
@@ -78,10 +89,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if NSApp.isActive { showWindow() }
     }
 
+    /// The menus' Settings…: the window, on its Settings page.
+    @objc func openSettings(_ sender: Any?) {
+        showWindow()
+        model.settings = true
+    }
+
     /// The menu's Check for Updates…: Settings, looking.
     @objc func checkForUpdates(_ sender: Any?) {
         showWindow()
-        model.sheet = .settings
+        model.settings = true
         model.checkForUpdates()
     }
 
@@ -107,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// notch on it.
     func backToNotch(activating: Bool = true) {
         window?.orderOut(nil)
+        // Opened again, it's the clusters it shows.
+        model.settings = false
         SidebarDock.shared.undock(restore: true)
         model.docked = false
         panel.update()
@@ -165,6 +184,8 @@ final class AppModel: ObservableObject {
     @Published var contacts: CNAuthorizationStatus
     @Published var sheet: Sheet?
     @Published var renaming: String?
+    /// The window shows Settings in place of the clusters.
+    @Published var settings = false
     /// Over Messages' list (its own window buttons hidden).
     @Published var docked = false
     /// How the last look for a newer leitmotif went (nil: not looked since launch), and whether it's looking.
@@ -176,15 +197,16 @@ final class AppModel: ObservableObject {
     var showClusters: () -> Void = {}
     /// Tells the panel its setting changed.
     var panelChanged: () -> Void = {}
+    /// Moves leitmotif between the menu bar and the Dock, as its setting now says.
+    var placeChanged: () -> Void = {}
     /// Puts the clusters' window away and goes back to the notch on Messages.
     var backToNotch: () -> Void = {}
 
     enum Sheet: Identifiable {
-        case addChats(cluster: String, sub: String?), settings, chat(String), intro
+        case addChats(cluster: String, sub: String?), chat(String), intro
         var id: String {
             switch self {
             case let .addChats(cluster, sub): return "add-" + cluster + (sub.map { "-" + $0 } ?? "")
-            case .settings: return "settings"
             case let .chat(chat): return "chat-" + chat
             case .intro: return "intro"
             }
@@ -349,6 +371,7 @@ enum Menus {
         let app = NSMenu()
         app.addItem(withTitle: "About leitmotif", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings(_:)), keyEquivalent: ",")
         app.addItem(.separator())
         app.addItem(withTitle: "Hide leitmotif", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit leitmotif", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

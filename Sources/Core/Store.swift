@@ -89,6 +89,8 @@ struct StoreFile: Codable, Equatable, Sendable {
     /// Looking for a newer leitmotif once a week (`Updates`), and when it last did.
     var updates = true
     var checkedUpdates: Date?
+    /// A small mark in the menu bar rather than an icon in the Dock.
+    var menuBar = true
     var browsers: [Browser] = []
 
     init(salt: String) { self.salt = salt }
@@ -110,12 +112,13 @@ struct StoreFile: Codable, Equatable, Sendable {
         introduced = try c.decodeIfPresent(Bool.self, forKey: .introduced) ?? false
         updates = try c.decodeIfPresent(Bool.self, forKey: .updates) ?? true
         checkedUpdates = try? c.decodeIfPresent(Date.self, forKey: .checkedUpdates)
+        menuBar = try c.decodeIfPresent(Bool.self, forKey: .menuBar) ?? true
         browsers = (try? c.decodeIfPresent([Browser].self, forKey: .browsers)) ?? []
     }
 
     /// leitmotif.json is leitmotif's own (no one else reads it), so it keeps its old spelling.
     enum CodingKeys: String, CodingKey {
-        case leitmotif, salt, web, panel, reveal, dock, introduced, updates, checkedUpdates, browsers
+        case leitmotif, salt, web, panel, reveal, dock, introduced, updates, checkedUpdates, menuBar, browsers
         case clusters = "boards"
     }
 

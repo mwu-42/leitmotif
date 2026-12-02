@@ -345,6 +345,11 @@ final class Library: ObservableObject {
         set { change { $0.checkedUpdates = newValue } }
     }
 
+    var menuBar: Bool {
+        get { store.menuBar }
+        set { change { $0.menuBar = newValue } }
+    }
+
     func keep(browsers: [Browser]) { change { $0.browsers = browsers } }
 
     private static func cleanName(_ name: String, or fallback: String) -> String {

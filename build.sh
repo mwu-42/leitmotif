@@ -48,8 +48,9 @@ cp Info.plist "$APP/Contents/Info.plist"
 # Where it's built from and which commit, so it can say which build it is and look for updates (Updates.swift).
 plutil -insert LeitmotifSource -string "$PWD" "$APP/Contents/Info.plist"
 plutil -insert LeitmotifCommit -string "$(git rev-parse --short HEAD 2>/dev/null || echo unknown)" "$APP/Contents/Info.plist"
-[[ -f Icon/leitmotif.icns ]] || Icon/make.sh
+[[ -f Icon/leitmotif.icns && -f Icon/menubar.png ]] || Icon/make.sh
 cp Icon/leitmotif.icns "$APP/Contents/Resources/leitmotif.icns"
+cp Icon/menubar.png "$APP/Contents/Resources/menubar.png"
 
 # shellcheck disable=SC2086
 swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 -parse-as-library \
